@@ -6,7 +6,7 @@
 
 #pragma warning(push)
 #pragma warning(disable: 26812)
-#include <CppCoreCheck\Warnings.h>
+#include <CppCoreCheck/Warnings.h>
 #pragma warning(pop)
 
 #define WIN32_LEAN_AND_MEAN
@@ -26,30 +26,26 @@
 import std;
 import mfop;
 
-static LOG_HANDLE *aviutl_logger;
-static mfop::configure::output_configuration *config;
+static LOG_HANDLE* aviutl_logger;
+static mfop::configure::output_configuration* config;
 
-auto constexpr utf8_to_utf16(wil::zstring_view source, wchar_t *dest = nullptr, std::int32_t const dest_size = 0)
-{
+constexpr auto utf8_to_utf16(wil::zstring_view source, wchar_t* dest = nullptr, std::int32_t dest_size = 0) {
 	return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, source.data(), gsl::narrow_cast<std::int32_t>(source.size()), dest, dest_size);
 }
 
-auto constexpr widen_string(wil::zstring_view str)
-{
-	auto const required_size{ utf8_to_utf16(str) };
+constexpr auto widen_string(wil::zstring_view str) {
+	const auto required_size{ utf8_to_utf16(str) };
 	std::wstring wstr(required_size, L'\0');
-	std::ignore = utf8_to_utf16(str, wstr.data(), required_size);
+	utf8_to_utf16(str, wstr.data(), required_size);
 	return wstr;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-auto constexpr output(OUTPUT_INFO *oip) noexcept
-{
+constexpr auto output(OUTPUT_INFO* oip) noexcept {
 	using namespace mfop::configure;
 
-	if (auto const succeeded{ mfop::output_file(*oip, *config, *aviutl_logger)}; not succeeded)
-	{
+	if (const auto succeeded{ mfop::output_file(*oip, *config, *aviutl_logger) }; not succeeded) {
 		aviutl_logger->error
 		(
 			aviutl_logger,
@@ -69,42 +65,37 @@ auto constexpr output(OUTPUT_INFO *oip) noexcept
 	return true;
 }
 
-auto constexpr open_configuration_dialog(HWND window, HINSTANCE instance)
-{
+constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
 	mfop::configure::open_dialog(window, instance);
 	return true;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-auto constexpr load_project_configuration(PROJECT_FILE *project_file)
-{
-	config = &mfop::configure::load(*project_file);
+constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
+	config = &mfop::configure::load(*gsl::make_strict_not_null(project_file));
 	return true;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-auto constexpr store_project_configuration(PROJECT_FILE *project_file)
-{
+constexpr auto store_project_configuration(PROJECT_FILE* project_file) {
 	return mfop::configure::store(*gsl::make_strict_not_null(project_file));
 }
 
-auto WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void *reserved)
-{
+auto WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
+	std::ios_base::sync_with_stdio(false);
 	wil::DLLMain(instance, reason, reserved);
 	return true;
 }
 
 extern "C"
 {
-	__declspec(dllexport) auto constexpr InitializeLogger(LOG_HANDLE *logger) noexcept
-	{
+	__declspec(dllexport) constexpr auto InitializeLogger(LOG_HANDLE* logger) noexcept {
 		aviutl_logger = logger;
 	}
 
-	__declspec(dllexport) auto constexpr GetOutputPluginTable() noexcept
-	{
+	__declspec(dllexport) constexpr auto GetOutputPluginTable() noexcept {
 		static OUTPUT_PLUGIN_TABLE constexpr output_plugin_table{
 			OUTPUT_PLUGIN_TABLE::FLAG_VIDEO bitor OUTPUT_PLUGIN_TABLE::FLAG_AUDIO bitor OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG, //	フラグ
 			L"Media Foundation 出力",					// プラグインの名前

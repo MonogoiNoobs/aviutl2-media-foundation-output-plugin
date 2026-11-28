@@ -8,7 +8,7 @@ module;
 
 #pragma warning(push)
 #pragma warning(disable: 26812)
-#include <CppCoreCheck\Warnings.h>
+#include <CppCoreCheck/Warnings.h>
 #pragma warning(pop)
 
 #pragma warning(push)
@@ -39,20 +39,16 @@ import std;
 
 using namespace std;
 
-namespace mfop
-{
-	namespace configure
-	{
-		namespace keys
-		{
-			auto constexpr video_quality{ "MFOutput: Video quality" };
-			auto constexpr audio_bit_rate{ "MFOutput: Audio bit rate" };
-			auto constexpr is_accelerated{ "MFOutput: Is hardware acceleration used?" };
-			auto constexpr is_hevc_preferable{ "MFOutput: Is HEVC preferable?" };
+namespace mfop {
+	namespace configure {
+		namespace keys {
+			constexpr auto video_quality{ "MFOutput: Video quality" };
+			constexpr auto audio_bit_rate{ "MFOutput: Audio bit rate" };
+			constexpr auto is_accelerated{ "MFOutput: Is hardware acceleration used?" };
+			constexpr auto is_hevc_preferable{ "MFOutput: Is HEVC preferable?" };
 		}
 
-		enum struct audio_bit_rates
-		{
+		enum struct audio_bit_rates {
 			kbps_96,
 			kbps_128,
 			kbps_160,
@@ -60,8 +56,7 @@ namespace mfop
 		};
 
 		template<typename Key>
-		int32_t consteval get_default() noexcept
-		{
+		int32_t consteval get_default() noexcept {
 			if (same_as<Key, video_quality>)		return 70;
 			if (same_as<Key, audio_bit_rate>)		return to_underlying(audio_bit_rates::kbps_192);
 			if (same_as<Key, is_accelerated>)		return BST_UNCHECKED;
@@ -79,8 +74,7 @@ namespace mfop
 			.is_accelerated = false
 		};
 
-		output_configuration constexpr &load(PROJECT_FILE const &project_file) noexcept
-		{
+		constexpr output_configuration& load(PROJECT_FILE const& project_file) noexcept {
 			if (auto t{ project_file.get_param_string(keys::video_quality) }) temp.video_quality = stoi(t);
 			if (auto t{ project_file.get_param_string(keys::audio_bit_rate) }) temp.audio_bit_rate = stoi(t);
 			if (auto t{ project_file.get_param_string(keys::is_accelerated) }) temp.is_accelerated = cmp_equal(stoi(t), BST_CHECKED);
@@ -88,8 +82,7 @@ namespace mfop
 			return temp;
 		}
 
-		bool constexpr store(PROJECT_FILE const &project_file) noexcept
-		{
+		constexpr bool store(PROJECT_FILE const& project_file) noexcept {
 			project_file.set_param_string(keys::video_quality, to_string(temp.video_quality).data());
 			project_file.set_param_string(keys::audio_bit_rate, to_string(temp.audio_bit_rate).data());
 			project_file.set_param_string(keys::is_accelerated, temp.is_accelerated ? "1" : "0");
@@ -97,36 +90,32 @@ namespace mfop
 			return true;
 		}
 
-		auto constexpr on_init_dialog(gsl::not_null<HWND> dialog, HWND, intptr_t) noexcept
-		{
-			ignore = ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("H.264"));
-			ignore = ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("HEVC"));
+		constexpr auto on_init_dialog(gsl::not_null<HWND> dialog, HWND, intptr_t) noexcept {
+			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("H.264"));
+			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("HEVC"));
 
-			ignore = ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("96"));
-			ignore = ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("128"));
-			ignore = ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("160"));
-			ignore = ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("192"));
+			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("96"));
+			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("128"));
+			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("160"));
+			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("192"));
 
-			ignore = ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), temp.is_hevc_preferable);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), temp.is_hevc_preferable);
 
-			ignore = SetDlgItemInt(dialog, IDC_EDIT1, temp.video_quality, false);
-			ignore = ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), temp.audio_bit_rate);
+			SetDlgItemInt(dialog, IDC_EDIT1, temp.video_quality, false);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), temp.audio_bit_rate);
 
 			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), temp.is_accelerated);
 
 			return false;
 		}
 
-		auto constexpr on_command(gsl::not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept
-		{
-			switch (id)
-			{
+		constexpr auto on_command(gsl::not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept {
+			switch (id) {
 			case IDNO:
-				if (cmp_equal(MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING), IDYES))
-				{
-					ignore = ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), get_default<is_hevc_preferable>());
-					ignore = SetDlgItemInt(dialog, IDC_EDIT1, get_default<video_quality>(), false);
-					ignore = ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), get_default<audio_bit_rate>());
+				if (cmp_equal(MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING), IDYES)) {
+					ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), get_default<is_hevc_preferable>());
+					SetDlgItemInt(dialog, IDC_EDIT1, get_default<video_quality>(), false);
+					ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), get_default<audio_bit_rate>());
 					Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), get_default<is_accelerated>());
 				}
 				break;
@@ -139,15 +128,18 @@ namespace mfop
 				[[fallthrough]];
 			case IDCANCEL:
 			default:
-				ignore = EndDialog(dialog, id);
+				EndDialog(dialog, id);
 				break;
 			}
 		}
 
-		intptr_t constexpr CALLBACK config_dialog_proc(HWND dialog, uint32_t message, uintptr_t wParam, [[maybe_unused]] intptr_t lParam) noexcept
-		{
-			switch (message)
-			{
+		constexpr intptr_t CALLBACK config_dialog_proc(
+			HWND dialog,
+			uint32_t message,
+			uintptr_t wParam,
+			[[maybe_unused]] intptr_t lParam
+		) noexcept {
+			switch (message) {
 				HANDLE_DIALOG_MSG(dialog, WM_INITDIALOG, on_init_dialog);
 				HANDLE_DIALOG_MSG(dialog, WM_COMMAND, on_command);
 
@@ -156,8 +148,10 @@ namespace mfop
 			}
 		}
 
-		void constexpr open_dialog(gsl::not_null<HWND> window, gsl::not_null<HINSTANCE> instance) noexcept
-		{
+		constexpr void open_dialog(
+			gsl::not_null<HWND> window,
+			gsl::not_null<HINSTANCE> instance
+		) noexcept {
 			DialogBox(instance, MAKEINTRESOURCE(IDD_DIALOG1), window, config_dialog_proc);
 		}
 	}

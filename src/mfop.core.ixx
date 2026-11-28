@@ -18,21 +18,18 @@ export module mfop:core;
 import std;
 import :configure;
 
-namespace mfop
-{
-	export 
-	{
-		struct error
-		{
+namespace mfop {
+	export {
+		struct error {
 			HRESULT code;
 			std::string where;
 		};
 
-		std::expected<HRESULT, error> constexpr output_file
+		constexpr std::expected<HRESULT, error> output_file
 		(
-			OUTPUT_INFO const &oip,
-			configure::output_configuration const &configuration,
-			LOG_HANDLE &logger
-		); 
+			OUTPUT_INFO const& oip,
+			configure::output_configuration const& configuration,
+			LOG_HANDLE& logger
+		);
 	}
 }
