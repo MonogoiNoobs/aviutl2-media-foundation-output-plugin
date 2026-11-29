@@ -44,7 +44,7 @@ module;
 
 #define UNEXPECT_IF_FAILED(hr) do { \
 	HRESULT const __mfop_hr{ hr }; \
-	if (FAILED(__mfop_hr)) [[unlikely]] return std::unexpected{ mfop::error{ __mfop_hr, #hr } }; \
+	if (FAILED(__mfop_hr)) [[unlikely]] return std::unexpected{ mfop::error{ make_hresult_error_code(__mfop_hr), #hr } }; \
 } while (0)
 
 #define RETURN_IF_UNEXPECTED(__mfop_expected) do { \
@@ -104,6 +104,10 @@ namespace mfop {
 		nv12.append_range(yuy2 | take_necessary_uv(yuy2_stride));
 
 		return nv12;
+	}
+
+	auto make_hresult_error_code(HRESULT hr) noexcept {
+		return error_code{ gsl::narrow_cast<int>(hr), system_category() };
 	}
 
 	constexpr auto has_video(integral auto flag) noexcept {
@@ -300,7 +304,7 @@ namespace mfop {
 		};
 	}
 
-	constexpr auto send_sample(IMFSinkWriter& sink_writer, const sample_buffer& data) noexcept {
+	auto send_sample(IMFSinkWriter& sink_writer, const sample_buffer& data) {
 		const auto sample{ [&] {
 			com_ptr_nothrow<IMFSample> temp{};
 			MFCreateSample(out_ptr(temp));
@@ -310,14 +314,14 @@ namespace mfop {
 			return temp;
 		}() };
 
-		return sink_writer.WriteSample(data.index, sample.get());
+		return make_hresult_error_code(sink_writer.WriteSample(data.index, sample.get()));
 	}
 
-	constexpr expected<com_ptr_nothrow<IMFSinkWriter>, error> make_sink_writer(
+	expected<com_ptr_nothrow<IMFSinkWriter>, error> make_sink_writer(
 		zwstring_view output_name,
 		bool is_accelerated,
 		const GUID& output_video_format
-	) noexcept {
+	) {
 		const auto sink_writer_attributes{ [&] {
 			com_ptr_nothrow<IMFAttributes> temp{};
 			MFCreateAttributes(out_ptr(temp), 3);
@@ -507,10 +511,10 @@ namespace mfop {
 		return stream_indices_t{ move(*video_index), move(*audio_index) };
 	}
 
-	expected<sink_writer_with_indices_and_media_types_t, error> constexpr make_initialized_sink_writer(
+	expected<sink_writer_with_indices_and_media_types_t, error> make_initialized_sink_writer(
 		const OUTPUT_INFO& oip,
 		const configure::output_configuration& configuration
-	) noexcept {
+	) {
 		auto output_video_format{ GUID_NULL };
 
 		const auto extension{ filesystem::path{ oip.savefile }.extension() };
@@ -531,7 +535,7 @@ namespace mfop {
 		return sink_writer_with_indices_and_media_types_t{ move(*sink_writer), move(*indices), move(media_types) };
 	}
 
-	constexpr auto write_sample(
+	auto write_sample(
 		const OUTPUT_INFO& oip,
 		IMFSinkWriter& sink_writer,
 		int32_t f,
@@ -539,8 +543,8 @@ namespace mfop {
 		IMFMediaType& input_media_type,
 		bool is_accelerated,
 		const nanoseconds& time_stamp
-	) noexcept {
-		if (oip.func_is_abort()) return E_ABORT;
+	) {
+		if (oip.func_is_abort()) return make_hresult_error_code(E_ABORT);
 
 		oip.func_rest_time_disp(f, oip.n);
 
@@ -586,21 +590,21 @@ namespace mfop {
 		return send_sample(sink_writer, { index, move(video_buffer), time_stamp * f, time_stamp });
 	}
 
-	constexpr auto write_sample(
+	auto write_sample(
 		const OUTPUT_INFO& oip,
 		IMFSinkWriter& sink_writer,
 		int32_t n,
 		DWORD index,
 		IMFMediaType& input_media_type,
 		int32_t max_samples
-	) noexcept {
-		if (oip.func_is_abort()) return E_ABORT;
+	) {
+		if (oip.func_is_abort()) return make_hresult_error_code(E_ABORT);
 
 		oip.func_rest_time_disp(n, oip.audio_n);
 
 		int32_t actual_samples{};
 		const auto audio_data{ static_cast<uint8_t*>(oip.func_get_audio(n, max_samples, &actual_samples, MFAudioFormat_PCM.Data1)) };
-		if (actual_samples == 0) return S_FALSE;
+		if (actual_samples == 0) return make_hresult_error_code(S_FALSE);
 
 		static constexpr signed_integral auto a{ duration_cast<nanoseconds>(0.01s).count() };
 
@@ -643,17 +647,17 @@ namespace mfop {
 
 	expected<HRESULT, error> constexpr check_info(const OUTPUT_INFO& oip) {
 		if (not has_any_input(oip.flag))
-			[[unlikely]] return unexpected{ error{ E_INVALIDARG, "this session: no input found" } };
+			[[unlikely]] return unexpected{ error{ make_hresult_error_code(E_INVALIDARG), "this session: no input found" } };
 
 		const auto extension{ filesystem::path{ oip.savefile }.extension() };
 
 		if (is_audio_extension(extension) and not has_audio(oip.flag))
-			[[unlikely]] return unexpected{ error{ E_INVALIDARG, "this session: you've just tried to output audio WITHOUT audio" } };
+			[[unlikely]] return unexpected{ error{ make_hresult_error_code(E_INVALIDARG), "this session: you've just tried to output audio WITHOUT audio" } };
 
 		return S_OK;
 	}
 
-	expected<HRESULT, error> constexpr output_file(
+	expected<error_code, error> output_file(
 		const OUTPUT_INFO& oip,
 		const configure::output_configuration& configuration,
 		LOG_HANDLE& logger
@@ -680,7 +684,7 @@ namespace mfop {
 
 		oip.func_set_buffer_size(8, 8);
 
-		auto aeternum{ S_OK };
+		auto is_healthy{ true };
 
 		if (input_media_types.first) [[likely]] {
 			aviutl_logger->info(aviutl_logger, L"Video stream found; sending samples to the writer...");
@@ -688,27 +692,33 @@ namespace mfop {
 			const auto video_time_stamp{ get_average_time_per_frame(*input_media_types.first) };
 
 			for (auto&& f : views::iota(0, oip.n)) {
-				aeternum = write_sample(oip, *sink_writer, f, indices.first, *input_media_types.first, configuration.is_accelerated, video_time_stamp);
-				if (FAILED(aeternum)) break;
+				const auto succeeded{ write_sample(oip, *sink_writer, f, indices.first, *input_media_types.first, configuration.is_accelerated, video_time_stamp) };
+				if (not succeeded) {
+					is_healthy = false;
+					break;
+				}
 			}
 		}
 
-		if (SUCCEEDED(aeternum) and input_media_types.second) {
+		if (is_healthy and input_media_types.second) {
 			aviutl_logger->info(aviutl_logger, L"Audio stream found; sending samples to the writer...");
 
 			const auto audio_max_samples{ get_pcm_block_alignment(oip.audio_ch) * oip.audio_rate };
 
 			for (auto n{ 0 }; n < oip.audio_n; n += oip.audio_rate) {
-				aeternum = write_sample(oip, *sink_writer, n, indices.second, *input_media_types.second, audio_max_samples);
-				if (not (aeternum == S_OK)) break;
+				const auto succeeded{ write_sample(oip, *sink_writer, n, indices.second, *input_media_types.second, audio_max_samples) };
+				if (not succeeded) {
+					is_healthy = false;
+					break;
+				}
 			}
 		}
 
-		aviutl_logger->info(aviutl_logger, SUCCEEDED(aeternum) ? L"Finalizing. It may take a while..." : L"Aborting...");
+		aviutl_logger->info(aviutl_logger, is_healthy ? L"Finalizing. It may take a while..." : L"Aborting...");
 		UNEXPECT_IF_FAILED(sink_writer->Finalize());
 
-		UNEXPECT_IF_FAILED(aeternum);
+		if (not is_healthy) return unexpected{ error{ make_hresult_error_code(E_ABORT), "this session" } };
 
-		return S_OK;
+		return make_hresult_error_code(S_OK);
 	}
 }

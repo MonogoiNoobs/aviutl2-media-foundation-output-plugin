@@ -26,16 +26,27 @@
 import std;
 import mfop;
 
-static LOG_HANDLE* aviutl_logger;
-static mfop::configure::output_configuration* config;
+using namespace std;
+using namespace mfop;
 
-constexpr auto utf8_to_utf16(wil::zstring_view source, wchar_t* dest = nullptr, std::int32_t dest_size = 0) {
-	return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, source.data(), gsl::narrow_cast<std::int32_t>(source.size()), dest, dest_size);
+static LOG_HANDLE* aviutl_logger;
+static configure::output_configuration* config;
+
+constexpr auto utf8_to_utf16(
+	wil::zstring_view source,
+	wchar_t* dest = nullptr, int32_t dest_size = 0
+) {
+	return MultiByteToWideChar(
+		CP_UTF8,
+		MB_ERR_INVALID_CHARS,
+		source.data(), gsl::narrow_cast<int32_t>(source.size()),
+		dest, dest_size
+	);
 }
 
 constexpr auto widen_string(wil::zstring_view str) {
 	const auto required_size{ utf8_to_utf16(str) };
-	std::wstring wstr(required_size, L'\0');
+	wstring wstr(required_size, L'\0');
 	utf8_to_utf16(str, wstr.data(), required_size);
 	return wstr;
 }
@@ -43,18 +54,17 @@ constexpr auto widen_string(wil::zstring_view str) {
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto output(OUTPUT_INFO* oip) noexcept {
-	using namespace mfop::configure;
+	const auto succeeded{ output_file(*oip, *config, *aviutl_logger) };
 
-	if (const auto succeeded{ mfop::output_file(*oip, *config, *aviutl_logger) }; not succeeded) {
-		aviutl_logger->error
-		(
+	if (not succeeded) {
+		const auto received_error{ succeeded.error() };
+		aviutl_logger->error(
 			aviutl_logger,
-			std::format
-			(
+			format(
 				L"FAILED TO OUTPUT: {} ({}, in {})",
-				widen_string(std::system_category().message(succeeded.error().code)),
-				succeeded.error().code,
-				widen_string(succeeded.error().where)
+				widen_string(received_error.code.message()),
+				received_error.code.value(),
+				widen_string(received_error.where)
 			).data()
 		);
 		return false;
@@ -66,25 +76,25 @@ constexpr auto output(OUTPUT_INFO* oip) noexcept {
 }
 
 constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
-	mfop::configure::open_dialog(window, instance);
+	configure::open_dialog(window, instance);
 	return true;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
-	config = &mfop::configure::load(*gsl::make_strict_not_null(project_file));
+	config = &configure::load(*gsl::make_strict_not_null(project_file));
 	return true;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto store_project_configuration(PROJECT_FILE* project_file) {
-	return mfop::configure::store(*gsl::make_strict_not_null(project_file));
+	return configure::store(*gsl::make_strict_not_null(project_file));
 }
 
 BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
-	std::ios_base::sync_with_stdio(false);
+	ios_base::sync_with_stdio(false);
 	wil::DLLMain(instance, reason, reserved);
 	return TRUE;
 }

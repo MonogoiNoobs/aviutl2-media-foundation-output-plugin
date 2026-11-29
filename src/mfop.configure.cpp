@@ -29,6 +29,18 @@ module;
 #define HANDLE_DIALOG_MSG(hwnd, message, fn) \
 	case (message): return SetDlgMsgResult(dialog, message, HANDLE_##message((hwnd), (wParam), (lParam), (fn)))
 
+#define LOAD_PARAM(config, project_file, key) do { \
+	auto v{ project_file.get_param_string(get_param_key<key>()) }; \
+	config. ##key = v ? stoi(v) : get_default<key>(); \
+} while (0)
+
+#define STORE_PARAM(config, project_file, key) do {\
+	project_file.set_param_string( \
+		get_param_key<key>(), \
+		to_string(config. ##key).data() \
+	); \
+} while (0)
+
 #pragma warning(pop)
 
 module mfop;
@@ -41,13 +53,6 @@ using namespace std;
 
 namespace mfop {
 	namespace configure {
-		namespace keys {
-			constexpr auto video_quality{ "MFOutput: Video quality" };
-			constexpr auto audio_bit_rate{ "MFOutput: Audio bit rate" };
-			constexpr auto is_accelerated{ "MFOutput: Is hardware acceleration used?" };
-			constexpr auto is_hevc_preferable{ "MFOutput: Is HEVC preferable?" };
-		}
-
 		enum struct audio_bit_rates {
 			kbps_96,
 			kbps_128,
@@ -56,12 +61,30 @@ namespace mfop {
 		};
 
 		template<typename Key>
-		int32_t consteval get_default() noexcept {
-			if (same_as<Key, video_quality>)		return 70;
-			if (same_as<Key, audio_bit_rate>)		return to_underlying(audio_bit_rates::kbps_192);
-			if (same_as<Key, is_accelerated>)		return BST_UNCHECKED;
+		consteval auto get_param_key() noexcept {
+			if (same_as<Key, video_quality>)
+				return "MFOutput: Video quality";
+			if (same_as<Key, audio_bit_rate>)
+				return "MFOutput: Audio bit rate";
+			if (same_as<Key, is_hevc_preferable>)
+				return "MFOutput: Is HEVC preferable?";
+			if (same_as<Key, is_accelerated>)
+				return "MFOutput: Is hardware acceleration used?";
 
-			if (same_as<Key, is_hevc_preferable>)	return FALSE;
+			unreachable();
+		}
+
+		template<typename Key>
+		consteval auto get_default() noexcept {
+			if (same_as<Key, video_quality>)
+				return 70;
+			if (same_as<Key, audio_bit_rate>)
+				return to_underlying(audio_bit_rates::kbps_192);
+			if (same_as<Key, is_hevc_preferable>)
+				return FALSE;
+			if (same_as<Key, is_accelerated>)
+				return BST_UNCHECKED;
+
 
 			unreachable();
 		}
@@ -74,34 +97,20 @@ namespace mfop {
 		};
 
 		constexpr output_configuration& load(const PROJECT_FILE& project_file) noexcept {
-			auto vq{ project_file.get_param_string(keys::video_quality) };
-			g_temp.video_quality = vq
-				? stoi(vq)
-				: get_default<video_quality>();
-
-			auto br{ project_file.get_param_string(keys::audio_bit_rate) };
-			g_temp.audio_bit_rate = br
-				? stoi(br)
-				: get_default<audio_bit_rate>();
-
-			auto accel{ project_file.get_param_string(keys::is_accelerated) };
-			g_temp.is_accelerated = accel
-				? stoi(accel) == BST_CHECKED
-				: get_default<is_accelerated>();
-
-			auto hevc{ project_file.get_param_string(keys::is_hevc_preferable) };
-			g_temp.is_hevc_preferable = hevc
-				? stoi(hevc) == TRUE
-				: get_default<is_hevc_preferable>();
+			LOAD_PARAM(g_temp, project_file, video_quality);
+			LOAD_PARAM(g_temp, project_file, audio_bit_rate);
+			LOAD_PARAM(g_temp, project_file, is_hevc_preferable);
+			LOAD_PARAM(g_temp, project_file, is_accelerated);
 
 			return g_temp;
 		}
 
 		constexpr bool store(const PROJECT_FILE& project_file) noexcept {
-			project_file.set_param_string(keys::video_quality, to_string(g_temp.video_quality).data());
-			project_file.set_param_string(keys::audio_bit_rate, to_string(g_temp.audio_bit_rate).data());
-			project_file.set_param_string(keys::is_accelerated, g_temp.is_accelerated ? "1" : "0");
-			project_file.set_param_string(keys::is_hevc_preferable, g_temp.is_hevc_preferable ? "1" : "0");
+			STORE_PARAM(g_temp, project_file, video_quality);
+			STORE_PARAM(g_temp, project_file, audio_bit_rate);
+			STORE_PARAM(g_temp, project_file, is_hevc_preferable);
+			STORE_PARAM(g_temp, project_file, is_accelerated);
+
 			return true;
 		}
 
@@ -127,7 +136,7 @@ namespace mfop {
 		constexpr auto on_command(gsl::not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept {
 			switch (id) {
 			case IDNO:
-				if (cmp_equal(MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING), IDYES)) {
+				if (MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
 					ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), get_default<is_hevc_preferable>());
 					SetDlgItemInt(dialog, IDC_EDIT1, get_default<video_quality>(), false);
 					ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), get_default<audio_bit_rate>());
@@ -167,7 +176,12 @@ namespace mfop {
 			gsl::not_null<HWND> window,
 			gsl::not_null<HINSTANCE> instance
 		) noexcept {
-			DialogBox(instance, MAKEINTRESOURCE(IDD_DIALOG1), window, config_dialog_proc);
+			DialogBox(
+				instance,
+				MAKEINTRESOURCE(IDD_DIALOG1),
+				window,
+				config_dialog_proc
+			);
 		}
 	}
 }

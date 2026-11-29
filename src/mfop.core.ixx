@@ -6,10 +6,6 @@
 
 module;
 
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
-#include <Windows.h>
-
 #include "aviutl2_sdk/logger2.h"
 #include "aviutl2_sdk/output2.h"
 
@@ -21,13 +17,13 @@ import :configure;
 namespace mfop {
 	export {
 		struct error {
-			HRESULT code;
+			std::error_code code;
 			std::string where;
 		};
 
-		constexpr std::expected<HRESULT, error> output_file(
-			OUTPUT_INFO const& oip,
-			configure::output_configuration const& configuration,
+		std::expected<std::error_code, error> output_file(
+			const OUTPUT_INFO& oip,
+			const configure::output_configuration& configuration,
 			LOG_HANDLE& logger
 		);
 	}
