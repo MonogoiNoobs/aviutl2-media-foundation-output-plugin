@@ -12,10 +12,10 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
-#include "aviutl2_sdk/output2.h"
-#include "aviutl2_sdk/logger2.h"
-#include <gsl/util>
 #include <gsl/pointers>
+#include <gsl/util>
+#include "aviutl2_sdk/logger2.h"
+#include "aviutl2_sdk/output2.h"
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
@@ -83,20 +83,19 @@ constexpr auto store_project_configuration(PROJECT_FILE* project_file) {
 	return mfop::configure::store(*gsl::make_strict_not_null(project_file));
 }
 
-auto WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
+BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
 	std::ios_base::sync_with_stdio(false);
 	wil::DLLMain(instance, reason, reserved);
-	return true;
+	return TRUE;
 }
 
-extern "C"
-{
+extern "C" {
 	__declspec(dllexport) constexpr auto InitializeLogger(LOG_HANDLE* logger) noexcept {
 		aviutl_logger = logger;
 	}
 
 	__declspec(dllexport) constexpr auto GetOutputPluginTable() noexcept {
-		static OUTPUT_PLUGIN_TABLE constexpr output_plugin_table{
+		static constexpr OUTPUT_PLUGIN_TABLE output_plugin_table{
 			OUTPUT_PLUGIN_TABLE::FLAG_VIDEO bitor OUTPUT_PLUGIN_TABLE::FLAG_AUDIO bitor OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG, //	フラグ
 			L"Media Foundation 出力",					// プラグインの名前
 			L"MP4 (*.mp4; *.m4a)\0"							"*.mp4;*.m4a\0"

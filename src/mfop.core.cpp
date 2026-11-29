@@ -14,16 +14,16 @@ module;
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
-#include <d3d11.h>
-#include <mfidl.h>
-#include <mfapi.h>
-#include <mfreadwrite.h>
 #include <codecapi.h>
-#include <wmcodecdsp.h>
-#include "aviutl2_sdk/output2.h"
-#include "aviutl2_sdk/logger2.h"
-#include <gsl/util>
+#include <d3d11.h>
 #include <gsl/span>
+#include <gsl/util>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wmcodecdsp.h>
+#include "aviutl2_sdk/logger2.h"
+#include "aviutl2_sdk/output2.h"
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
@@ -32,8 +32,8 @@ module;
 #include <wil/stl.h>
 #pragma warning(pop)
 
-#include <ranges>
 #include <chrono>
+#include <ranges>
 
 #pragma comment(lib, "Mfplat")
 #pragma comment(lib, "Mfreadwrite")
@@ -83,7 +83,10 @@ namespace mfop {
 		nanoseconds time, duration;
 	};
 
-	constexpr auto convert_to_nv12(gsl::span<std::byte const> yuy2, size_t yuy2_stride) {
+	constexpr auto convert_to_nv12(
+		gsl::span<std::byte const> yuy2,
+		size_t yuy2_stride
+	) {
 		static constexpr auto take_y{ views::stride(2) };
 		static constexpr auto take_necessary_uv{ [](size_t yuy2_stride) noexcept {
 			return views::chunk(yuy2_stride)
@@ -92,6 +95,7 @@ namespace mfop {
 				| views::drop(1)
 				| views::stride(2);
 		} };
+
 		const auto image_size{ yuy2.size() / 2 };
 
 		nv12_t nv12{ from_range, yuy2 | take_y };
@@ -102,12 +106,37 @@ namespace mfop {
 		return nv12;
 	}
 
-	constexpr auto get_pcm_block_alignment(integral auto audio_ch, uint32_t bit = audio_bits_per_sample) noexcept {
+	constexpr auto has_video(integral auto flag) noexcept {
+		return cmp_not_equal(flag bitand OUTPUT_INFO::FLAG_VIDEO, 0);
+	}
+
+	constexpr auto has_audio(integral auto flag) noexcept {
+		return cmp_not_equal(flag bitand OUTPUT_INFO::FLAG_AUDIO, 0);
+	}
+
+	constexpr auto has_any_input(integral auto flag) noexcept {
+		return has_video(flag) or has_audio(flag);
+	}
+
+	constexpr auto is_audio_extension(const filesystem::path& extension) noexcept {
+		return extension == ".wma" or extension == ".m4a";
+	}
+
+	constexpr auto get_pcm_block_alignment(
+		integral auto audio_ch,
+		uint32_t bit = audio_bits_per_sample
+	) noexcept {
 		return (audio_ch * bit) / 8;
 	}
 
 	constexpr auto get_suitable_input_video_format(bool is_accelerated) noexcept {
 		return is_accelerated ? MFVideoFormat_NV12 : MFVideoFormat_YUY2;
+	}
+
+	constexpr auto get_resolution(IMFMediaType& media_type) {
+		resolution_t resolution{};
+		MFGetAttributeSize(&media_type, MF_MT_FRAME_SIZE, &resolution.first, &resolution.second);
+		return resolution;
 	}
 
 	constexpr auto get_fps(IMFMediaType& media_type) noexcept {
@@ -125,10 +154,66 @@ namespace mfop {
 		return nanoseconds{ result };
 	}
 
-	constexpr auto get_suitable_output_video_format_guid(const filesystem::path& extension, bool is_hevc_preferable) noexcept {
+	constexpr auto get_suitable_output_video_format_guid(
+		const filesystem::path& extension,
+		bool is_hevc_preferable
+	) noexcept {
 		if (extension == ".mp4") [[likely]] return is_hevc_preferable ? MFVideoFormat_HEVC : MFVideoFormat_H264;
 		if (extension == ".wmv") return MFVideoFormat_WVC1;
 		return MFVideoFormat_H264;
+	}
+
+	auto make_d3d11_device() noexcept {
+		com_ptr_nothrow<ID3D11Device> temp{};
+
+		static constexpr auto d3d_feature_levels{ to_array({
+			D3D_FEATURE_LEVEL_11_1,
+			D3D_FEATURE_LEVEL_11_0,
+			D3D_FEATURE_LEVEL_10_1,
+			D3D_FEATURE_LEVEL_10_0,
+			D3D_FEATURE_LEVEL_9_3,
+			D3D_FEATURE_LEVEL_9_2,
+			D3D_FEATURE_LEVEL_9_1
+		}) };
+
+		D3D11CreateDevice(
+			nullptr,
+			D3D_DRIVER_TYPE_HARDWARE,
+			nullptr,
+			D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+			d3d_feature_levels.data(),
+			gsl::narrow_cast<uint32_t>(d3d_feature_levels.size()),
+			D3D11_SDK_VERSION,
+			&temp,
+			nullptr,
+			nullptr
+		);
+
+		return temp;
+	}
+
+	auto make_dxgi_device_manager() {
+		aviutl_logger->info(aviutl_logger, L"Preparing DirectX Video Acceleration...");
+
+		com_ptr_nothrow<IMFDXGIDeviceManager> dxgi_device_manager{};
+
+		uint32_t reset_token{};
+		const auto directx_device{ make_d3d11_device() };
+		MFCreateDXGIDeviceManager(&reset_token, out_ptr(dxgi_device_manager));
+		dxgi_device_manager->ResetDevice(directx_device.get(), reset_token);
+
+		return dxgi_device_manager;
+	}
+
+	constexpr auto enable_mp4_fast_start(IMFAttributes& attr) noexcept {
+		attr.SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4);
+		attr.SetUINT32(MF_MPEG4SINK_MOOV_BEFORE_MDAT, true);
+	}
+
+	constexpr auto enable_acceleration(IMFAttributes& attr) noexcept {
+		const auto d3d_manager{ make_dxgi_device_manager() };
+		attr.SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true);
+		attr.SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get());
 	}
 
 	auto make_media_type() {
@@ -146,12 +231,12 @@ namespace mfop {
 	constexpr auto set_color_space_media_types(IMFMediaType& media_type, size_t height) noexcept {
 		media_type.SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
 
-		if (cmp_less_equal(height, 720)) [[unlikely]] {
+		if (height <= 720) [[unlikely]] {
 			aviutl_logger->info(aviutl_logger, L"Color space desires BT.601.");
 			media_type.SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_SMPTE170M);
 			media_type.SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT601);
 			media_type.SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
-		} else if (cmp_greater_equal(height, 2160)) {
+		} else if (height >= 2160) {
 			aviutl_logger->info(aviutl_logger, L"Color space desires BT.2020 (12bit).");
 			media_type.SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020);
 			media_type.SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_12);
@@ -198,15 +283,20 @@ namespace mfop {
 		return input_audio_media_type;
 	}
 
-	auto make_input_media_types(const OUTPUT_INFO& oip, const GUID& output_video_format = GUID_NULL, bool is_accelerated = false) {
-		return IMFMediaTypes
-		{
-			cmp_equal(oip.flag bitand oip.FLAG_VIDEO, 0) or output_video_format == GUID_NULL
-				? nullptr
-				: make_input_media_type({ oip.w, oip.h },{ oip.rate, oip.scale }, is_accelerated),
-			cmp_equal(oip.flag bitand oip.FLAG_AUDIO, 0)
-				? nullptr
-				: make_input_media_type(oip.audio_ch, oip.audio_rate, cmp_equal(output_video_format.Data1, FCC('WVC1')))
+	auto make_input_media_types(
+		const OUTPUT_INFO& oip,
+		const GUID& output_video_format = GUID_NULL,
+		bool is_accelerated = false
+	) {
+		const auto is_asf{ output_video_format.Data1 == FCC('WVC1') };
+
+		return IMFMediaTypes{
+			has_video(oip.flag) and not (output_video_format == GUID_NULL)
+			? make_input_media_type({ oip.w, oip.h },{ oip.rate, oip.scale }, is_accelerated)
+			: nullptr,
+			has_audio(oip.flag)
+			? make_input_media_type(oip.audio_ch, oip.audio_rate, is_asf)
+			: nullptr
 		};
 	}
 
@@ -223,60 +313,25 @@ namespace mfop {
 		return sink_writer.WriteSample(data.index, sample.get());
 	}
 
-	constexpr expected<com_ptr_nothrow<IMFDXGIDeviceManager>, error> make_dxgi_device_manager() noexcept {
-		aviutl_logger->info(aviutl_logger, L"Preparing DirectX Video Acceleration...");
-		com_ptr_nothrow<ID3D11Device> directx_device{};
+	constexpr expected<com_ptr_nothrow<IMFSinkWriter>, error> make_sink_writer(
+		zwstring_view output_name,
+		bool is_accelerated,
+		const GUID& output_video_format
+	) noexcept {
+		const auto sink_writer_attributes{ [&] {
+			com_ptr_nothrow<IMFAttributes> temp{};
+			MFCreateAttributes(out_ptr(temp), 3);
 
-		static constexpr auto d3d_feature_levels{ to_array(
-		{
-			D3D_FEATURE_LEVEL_11_1,
-			D3D_FEATURE_LEVEL_11_0,
-			D3D_FEATURE_LEVEL_10_1,
-			D3D_FEATURE_LEVEL_10_0,
-			D3D_FEATURE_LEVEL_9_3,
-			D3D_FEATURE_LEVEL_9_2,
-			D3D_FEATURE_LEVEL_9_1
-		}) };
+			temp->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, true);
 
-		UNEXPECT_IF_FAILED(D3D11CreateDevice
-		(
-			nullptr,
-			D3D_DRIVER_TYPE_HARDWARE,
-			nullptr,
-			D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-			d3d_feature_levels.data(),
-			static_cast<uint32_t>(d3d_feature_levels.size()),
-			D3D11_SDK_VERSION,
-			&directx_device,
-			nullptr,
-			nullptr
-		));
+			if (output_video_format.Data1 == FCC('H264'))
+				[[likely]] enable_mp4_fast_start(*temp);
 
-		com_ptr_nothrow<IMFDXGIDeviceManager> dxgi_device_manager{};
-		uint32_t reset_token{};
-		MFCreateDXGIDeviceManager(&reset_token, out_ptr(dxgi_device_manager));
-		UNEXPECT_IF_FAILED(dxgi_device_manager->ResetDevice(directx_device.get(), reset_token));
+			if (is_accelerated)
+				enable_acceleration(*temp);
 
-		return dxgi_device_manager;
-	}
-
-	constexpr expected<com_ptr_nothrow<IMFSinkWriter>, error> make_sink_writer(zwstring_view output_name, bool is_accelerated, const GUID& output_video_format) noexcept {
-		com_ptr_nothrow<IMFAttributes> sink_writer_attributes{};
-		MFCreateAttributes(out_ptr(sink_writer_attributes), 3);
-
-		sink_writer_attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, true);
-
-		if (cmp_equal(output_video_format.Data1, FCC('H264'))) [[likely]] {
-			sink_writer_attributes->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4);
-			sink_writer_attributes->SetUINT32(MF_MPEG4SINK_MOOV_BEFORE_MDAT, true);
-		}
-
-		if (is_accelerated) {
-			const auto d3d_manager{ make_dxgi_device_manager() };
-			RETURN_IF_UNEXPECTED(d3d_manager);
-			sink_writer_attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true);
-			sink_writer_attributes->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager->get());
-		}
+			return temp;
+		}() };
 
 		com_ptr_nothrow<IMFSinkWriter> sink_writer{};
 		UNEXPECT_IF_FAILED(MFCreateSinkWriterFromURL(output_name.data(), nullptr, sink_writer_attributes.get(), out_ptr(sink_writer)));
@@ -284,33 +339,41 @@ namespace mfop {
 		return sink_writer;
 	}
 
-	constexpr expected<DWORD, error> configure_output(IMFSinkWriter& sink_writer, IMFMediaType& input_media_type, const GUID& output_video_format) noexcept {
-		resolution_t resolution{};
-		MFGetAttributeSize(&input_media_type, MF_MT_FRAME_SIZE, &resolution.first, &resolution.second);
-
+	auto make_output_media_type(IMFMediaType& input_media_type, const GUID& output_video_format) {
+		const auto resolution{ get_resolution(input_media_type) };
 		const auto fps{ get_fps(input_media_type) };
 
-		const auto output_video_media_type{ make_media_type() };
-		output_video_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-		output_video_media_type->SetGUID(MF_MT_SUBTYPE, output_video_format);
-		MFSetAttributeSize(output_video_media_type.get(), MF_MT_FRAME_SIZE, resolution.first, resolution.second);
-		MFSetAttributeRatio(output_video_media_type.get(), MF_MT_FRAME_RATE, fps.first, fps.second);
-		output_video_media_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
-		set_color_space_media_types(*output_video_media_type, resolution.second);
+		const auto temp{ make_media_type() };
+		temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
+		temp->SetGUID(MF_MT_SUBTYPE, output_video_format);
+		MFSetAttributeSize(temp.get(), MF_MT_FRAME_SIZE, resolution.first, resolution.second);
+		MFSetAttributeRatio(temp.get(), MF_MT_FRAME_RATE, fps.first, fps.second);
+		temp->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
+		set_color_space_media_types(*temp, resolution.second);
 
 		switch (output_video_format.Data1) {
 		[[likely]] case FCC('H264'):
-			output_video_media_type->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
+			temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High);
 			break;
 		case FCC('HEVC'):
-			output_video_media_type->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8);
-			output_video_media_type->SetUINT32(MF_MT_MPEG2_LEVEL, eAVEncH265VLevel5_1);
+			temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8);
+			temp->SetUINT32(MF_MT_MPEG2_LEVEL, eAVEncH265VLevel5_1);
 			[[fallthrough]];
 		default:
 			// This key is always ignored, but necessary.
-			output_video_media_type->SetUINT32(MF_MT_AVG_BITRATE, 12000000);
+			temp->SetUINT32(MF_MT_AVG_BITRATE, 12000000);
 			break;
 		}
+
+		return temp;
+	}
+
+	constexpr expected<DWORD, error> configure_output(
+		IMFSinkWriter& sink_writer,
+		IMFMediaType& input_media_type,
+		const GUID& output_video_format
+	) noexcept {
+		const auto output_video_media_type{ make_output_media_type(input_media_type, output_video_format) };
 
 		DWORD video_index{};
 		UNEXPECT_IF_FAILED(sink_writer.AddStream(output_video_media_type.get(), &video_index));
@@ -318,14 +381,30 @@ namespace mfop {
 		return video_index;
 	}
 
-	constexpr expected<DWORD, error> configure_output(IMFSinkWriter& sink_writer, IMFMediaType& input_media_type, integral auto output_bit_rate, const GUID& output_video_format) noexcept {
-		const auto output_audio_media_type{ make_media_type() };
-		output_audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
-		output_audio_media_type->SetGUID(MF_MT_SUBTYPE, cmp_equal(output_video_format.Data1, FCC('WVC1')) ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC);
-		output_audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2));
-		output_audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (3 + output_bit_rate) * 4000);
-		output_audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000));
-		output_audio_media_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample);
+	constexpr auto make_output_media_type(
+		IMFMediaType& input_media_type,
+		integral auto output_bit_rate,
+		const GUID& output_video_format
+	) noexcept {
+		const auto temp{ make_media_type() };
+
+		temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+		temp->SetGUID(MF_MT_SUBTYPE, output_video_format.Data1 == FCC('WVC1') ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC);
+		temp->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2));
+		temp->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (3 + output_bit_rate) * 4000);
+		temp->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000));
+		temp->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample);
+
+		return temp;
+	}
+
+	constexpr expected<DWORD, error> configure_output(
+		IMFSinkWriter& sink_writer,
+		IMFMediaType& input_media_type,
+		integral auto output_bit_rate,
+		const GUID& output_video_format
+	) noexcept {
+		const auto output_audio_media_type{ make_output_media_type(input_media_type, output_bit_rate, output_video_format) };
 
 		DWORD audio_index{};
 		UNEXPECT_IF_FAILED(sink_writer.AddStream(output_audio_media_type.get(), &audio_index));
@@ -333,7 +412,13 @@ namespace mfop {
 		return audio_index;
 	}
 
-	constexpr expected<DWORD, error> configure_video_input(IMFSinkWriter& sink_writer, DWORD index, uint32_t quality, const GUID& output_video_format, IMFMediaType& input_video_media_type) noexcept {
+	constexpr expected<DWORD, error> configure_video_input(
+		IMFSinkWriter& sink_writer,
+		DWORD index,
+		uint32_t quality,
+		const GUID& output_video_format,
+		IMFMediaType& input_video_media_type
+	) noexcept {
 		com_ptr_nothrow<IMFAttributes> encoder_attributes{};
 		MFCreateAttributes(out_ptr(encoder_attributes), 5);
 
@@ -360,10 +445,16 @@ namespace mfop {
 		return index;
 	}
 
-	expected<DWORD, error> constexpr configure_audio_input(IMFSinkWriter& sink_writer, DWORD index, uint32_t quality, GUID const& output_video_format, IMFMediaType& input_audio_media_type) noexcept {
+	expected<DWORD, error> constexpr configure_audio_input(
+		IMFSinkWriter& sink_writer,
+		DWORD index,
+		uint32_t quality,
+		GUID const& output_video_format,
+		IMFMediaType& input_audio_media_type
+	) noexcept {
 		com_ptr_nothrow<IMFAttributes> encoder_attributes{};
 
-		if (cmp_equal(output_video_format.Data1, FCC('WVC1'))) {
+		if (output_video_format.Data1 == FCC('WVC1')) {
 			MFCreateAttributes(out_ptr(encoder_attributes), 3);
 			enable_vc1_qvba(*encoder_attributes, quality);
 		}
@@ -373,17 +464,34 @@ namespace mfop {
 		return index;
 	}
 
-	expected<DWORD, error> constexpr configure_stream(IMFSinkWriter& sink_writer, uint32_t quality, IMFMediaType& input_media_type, GUID const& output_video_format) noexcept {
+	expected<DWORD, error> constexpr configure_stream(
+		IMFSinkWriter& sink_writer,
+		uint32_t quality,
+		IMFMediaType& input_media_type,
+		GUID const& output_video_format
+	) noexcept {
 		return configure_output(sink_writer, input_media_type, output_video_format)
 			.and_then([&](auto&& i) { return configure_video_input(sink_writer, i, quality, output_video_format, input_media_type); });
 	}
 
-	expected<DWORD, error> constexpr configure_stream(IMFSinkWriter& sink_writer, integral auto output_bit_rate, uint32_t quality, IMFMediaType& input_media_type, GUID const& output_video_format) noexcept {
+	expected<DWORD, error> constexpr configure_stream(
+		IMFSinkWriter& sink_writer,
+		integral auto output_bit_rate,
+		uint32_t quality,
+		IMFMediaType& input_media_type,
+		GUID const& output_video_format
+	) noexcept {
 		return configure_output(sink_writer, input_media_type, output_bit_rate, output_video_format)
 			.and_then([&](auto&& i) { return configure_audio_input(sink_writer, i, quality, output_video_format, input_media_type); });
 	}
 
-	expected<stream_indices_t, error> constexpr configure_streams(IMFSinkWriter& sink_writer, uint32_t quality, integral auto output_bit_rate, IMFMediaTypes const& input_media_types, GUID const& output_video_format) noexcept {
+	expected<stream_indices_t, error> constexpr configure_streams(
+		IMFSinkWriter& sink_writer,
+		uint32_t quality,
+		integral auto output_bit_rate,
+		const IMFMediaTypes& input_media_types,
+		const GUID& output_video_format
+	) noexcept {
 		expected<DWORD, error> video_index{ null_stream_index }, audio_index{ null_stream_index };
 
 		if (input_media_types.first) [[likely]] {
@@ -399,12 +507,15 @@ namespace mfop {
 		return stream_indices_t{ move(*video_index), move(*audio_index) };
 	}
 
-	expected<sink_writer_with_indices_and_media_types_t, error> constexpr make_initialized_sink_writer(const OUTPUT_INFO& oip, configure::output_configuration const& configuration) noexcept {
+	expected<sink_writer_with_indices_and_media_types_t, error> constexpr make_initialized_sink_writer(
+		const OUTPUT_INFO& oip,
+		const configure::output_configuration& configuration
+	) noexcept {
 		auto output_video_format{ GUID_NULL };
 
 		const auto extension{ filesystem::path{ oip.savefile }.extension() };
 
-		if (not (cmp_equal(oip.flag bitand oip.FLAG_VIDEO, 0) or (extension == ".wma" or extension == ".m4a")))
+		if (has_video(oip.flag) and not is_audio_extension(extension))
 			output_video_format = get_suitable_output_video_format_guid(extension, configuration.is_hevc_preferable);
 
 		auto media_types{ make_input_media_types(oip, output_video_format, configuration.is_accelerated) };
@@ -420,21 +531,29 @@ namespace mfop {
 		return sink_writer_with_indices_and_media_types_t{ move(*sink_writer), move(*indices), move(media_types) };
 	}
 
-	constexpr auto write_sample(const OUTPUT_INFO& oip, IMFSinkWriter& sink_writer, int32_t f, DWORD index, IMFMediaType& input_media_type, bool is_accelerated, const nanoseconds& time_stamp) noexcept {
+	constexpr auto write_sample(
+		const OUTPUT_INFO& oip,
+		IMFSinkWriter& sink_writer,
+		int32_t f,
+		DWORD index,
+		IMFMediaType& input_media_type,
+		bool is_accelerated,
+		const nanoseconds& time_stamp
+	) noexcept {
 		if (oip.func_is_abort()) return E_ABORT;
 
 		oip.func_rest_time_disp(f, oip.n);
 
-		com_ptr_nothrow<IMFMediaBuffer> video_buffer{};
-		RETURN_IF_FAILED(MFCreateMediaBufferFromMediaType(&input_media_type, time_stamp.count(), 0, 0, out_ptr(video_buffer)));
+		auto video_buffer{ [&] {
+			com_ptr_nothrow<IMFMediaBuffer> temp{};
+			MFCreateMediaBufferFromMediaType(&input_media_type, time_stamp.count(), 0, 0, out_ptr(temp));
 
-		const auto current_length{ [&] {
 			static constexpr auto get_frame_view{ [](const OUTPUT_INFO& oip, int32_t f) {
 				return gsl::span{ static_cast<const std::byte*>(oip.func_get_video(f, FCC('YUY2'))), 2uz * oip.w * oip.h };
 			} };
 
 			com_ptr_nothrow<IMF2DBuffer2> video_2d_buffer{};
-			video_buffer.query_to(&video_2d_buffer);
+			temp.query_to(&video_2d_buffer);
 
 			// Neither buffer_begin nor buffer_size used, but do NOT give Lock2DSize's 4-5th args nullptr or you'll be cooked.
 			uint8_t* scanline{};
@@ -445,6 +564,7 @@ namespace mfop {
 			{
 				const auto frame_image{ get_frame_view(oip, f) };
 				const auto dest{ as_writable_bytes(gsl::span{ buffer_begin, buffer_size }) };
+
 				if (is_accelerated) {
 					const auto nv12{ convert_to_nv12(frame_image, 2uz * oip.w) };
 					ranges::copy(nv12, dest.begin());
@@ -458,47 +578,62 @@ namespace mfop {
 			DWORD contiguous_length{};
 			video_2d_buffer->GetContiguousLength(&contiguous_length);
 
-			return contiguous_length;
+			temp->SetCurrentLength(contiguous_length);
+
+			return temp;
 		}() };
-		video_buffer->SetCurrentLength(current_length);
 
 		return send_sample(sink_writer, { index, move(video_buffer), time_stamp * f, time_stamp });
 	}
 
-	constexpr auto write_sample(const OUTPUT_INFO& oip, IMFSinkWriter& sink_writer, int32_t n, DWORD index, IMFMediaType& input_media_type, int32_t max_samples) noexcept {
+	constexpr auto write_sample(
+		const OUTPUT_INFO& oip,
+		IMFSinkWriter& sink_writer,
+		int32_t n,
+		DWORD index,
+		IMFMediaType& input_media_type,
+		int32_t max_samples
+	) noexcept {
 		if (oip.func_is_abort()) return E_ABORT;
 
 		oip.func_rest_time_disp(n, oip.audio_n);
 
 		int32_t actual_samples{};
 		const auto audio_data{ static_cast<uint8_t*>(oip.func_get_audio(n, max_samples, &actual_samples, MFAudioFormat_PCM.Data1)) };
-		if (cmp_equal(actual_samples, 0)) return S_FALSE;
+		if (actual_samples == 0) return S_FALSE;
 
-		const auto data{ [&] {
-			static constexpr signed_integral auto a{ duration_cast<nanoseconds>(0.01s).count() };
+		static constexpr signed_integral auto a{ duration_cast<nanoseconds>(0.01s).count() };
 
-			const nanoseconds sample_duration{ a * actual_samples / max_samples };
-			const nanoseconds sample_time{ a * n / oip.audio_rate };
+		const nanoseconds sample_duration{ a * actual_samples / max_samples };
+		const nanoseconds sample_time{ a * n / oip.audio_rate };
 
-			com_ptr_nothrow<IMFMediaBuffer> buffer{};
-			MFCreateMediaBufferFromMediaType(&input_media_type, sample_duration.count(), static_cast<DWORD>(actual_samples), 0, out_ptr(buffer));
+		auto buffer{ [&] {
+			com_ptr_nothrow<IMFMediaBuffer> temp{};
+			MFCreateMediaBufferFromMediaType(
+				&input_media_type,
+				sample_duration.count(),
+				static_cast<DWORD>(actual_samples),
+				0,
+				out_ptr(temp)
+			);
 
 			uint8_t* media_data{};
 			DWORD media_data_max_length{};
-			buffer->Lock(&media_data, &media_data_max_length, nullptr); // Despite Lock2DSize, the 3rd arg set null, but MSDN says it's OK.
+			// Despite Lock2DSize, the 3rd arg set null, but MSDN says it's OK.
+			temp->Lock(&media_data, &media_data_max_length, nullptr);
 			{
 				const auto source{ as_bytes(gsl::span{ audio_data, gsl::narrow_cast<size_t>(actual_samples) }) };
 				const auto dest{ as_writable_bytes(gsl::span{ media_data, media_data_max_length }) };
 				ranges::copy(source, dest.begin());
 			}
-			buffer->Unlock();
+			temp->Unlock();
 
-			buffer->SetCurrentLength(gsl::narrow_cast<DWORD>(actual_samples));
+			temp->SetCurrentLength(gsl::narrow_cast<DWORD>(actual_samples));
 
-			return sample_buffer{ index, move(buffer), sample_time, sample_duration };
+			return temp;
 		}() };
 
-		return send_sample(sink_writer, data);
+		return send_sample(sink_writer, { index, move(buffer), sample_time, sample_duration });
 	}
 
 	[[nodiscard]] inline auto MFStartup(DWORD flags = MFSTARTUP_FULL) noexcept {
@@ -507,18 +642,22 @@ namespace mfop {
 	}
 
 	expected<HRESULT, error> constexpr check_info(const OUTPUT_INFO& oip) {
-		if (cmp_equal(oip.flag, 0))
+		if (not has_any_input(oip.flag))
 			[[unlikely]] return unexpected{ error{ E_INVALIDARG, "this session: no input found" } };
 
 		const auto extension{ filesystem::path{ oip.savefile }.extension() };
 
-		if (cmp_equal(oip.flag bitand oip.FLAG_AUDIO, 0) and (extension == ".wma" or extension == ".m4a"))
+		if (is_audio_extension(extension) and not has_audio(oip.flag))
 			[[unlikely]] return unexpected{ error{ E_INVALIDARG, "this session: you've just tried to output audio WITHOUT audio" } };
 
 		return S_OK;
 	}
 
-	expected<HRESULT, error> constexpr output_file(const OUTPUT_INFO& oip, configure::output_configuration const& configuration, LOG_HANDLE& logger) {
+	expected<HRESULT, error> constexpr output_file(
+		const OUTPUT_INFO& oip,
+		const configure::output_configuration& configuration,
+		LOG_HANDLE& logger
+	) {
 		RETURN_IF_UNEXPECTED(check_info(oip));
 
 		const auto com_cleanup{ CoInitializeEx_failfast() };
@@ -548,9 +687,10 @@ namespace mfop {
 
 			const auto video_time_stamp{ get_average_time_per_frame(*input_media_types.first) };
 
-			for (auto&& f : views::iota(0, oip.n))
-				if (aeternum = write_sample(oip, *sink_writer, f, indices.first, *input_media_types.first, configuration.is_accelerated, video_time_stamp); FAILED(aeternum))
-					break;
+			for (auto&& f : views::iota(0, oip.n)) {
+				aeternum = write_sample(oip, *sink_writer, f, indices.first, *input_media_types.first, configuration.is_accelerated, video_time_stamp);
+				if (FAILED(aeternum)) break;
+			}
 		}
 
 		if (SUCCEEDED(aeternum) and input_media_types.second) {
@@ -558,9 +698,10 @@ namespace mfop {
 
 			const auto audio_max_samples{ get_pcm_block_alignment(oip.audio_ch) * oip.audio_rate };
 
-			for (auto n{ 0 }; cmp_less(n, oip.audio_n); n += oip.audio_rate)
-				if (aeternum = write_sample(oip, *sink_writer, n, indices.second, *input_media_types.second, audio_max_samples); not cmp_equal(aeternum, S_OK))
-					break;
+			for (auto n{ 0 }; n < oip.audio_n; n += oip.audio_rate) {
+				aeternum = write_sample(oip, *sink_writer, n, indices.second, *input_media_types.second, audio_max_samples);
+				if (not (aeternum == S_OK)) break;
+			}
 		}
 
 		aviutl_logger->info(aviutl_logger, SUCCEEDED(aeternum) ? L"Finalizing. It may take a while..." : L"Aborting...");

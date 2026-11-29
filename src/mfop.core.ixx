@@ -10,8 +10,8 @@ module;
 #define NOMINMAX
 #include <Windows.h>
 
-#include "aviutl2_sdk/output2.h"
 #include "aviutl2_sdk/logger2.h"
+#include "aviutl2_sdk/output2.h"
 
 export module mfop:core;
 
@@ -25,8 +25,7 @@ namespace mfop {
 			std::string where;
 		};
 
-		constexpr std::expected<HRESULT, error> output_file
-		(
+		constexpr std::expected<HRESULT, error> output_file(
 			OUTPUT_INFO const& oip,
 			configure::output_configuration const& configuration,
 			LOG_HANDLE& logger

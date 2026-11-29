@@ -18,8 +18,8 @@ module;
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
-#include <windowsx.h>
 #include <tchar.h>
+#include <windowsx.h>
 #include "resource.h"
 
 #include "aviutl2_sdk/plugin2.h"
@@ -66,27 +66,42 @@ namespace mfop {
 			unreachable();
 		}
 
-		output_configuration temp
-		{
-			.video_quality = 70,
-			.audio_bit_rate = get_default<audio_bit_rate>(),
-			.is_hevc_preferable = false,
-			.is_accelerated = false
+		static output_configuration g_temp{
+			get_default<video_quality>(),
+			get_default<audio_bit_rate>(),
+			get_default<is_hevc_preferable>(),
+			get_default<is_accelerated>()
 		};
 
-		constexpr output_configuration& load(PROJECT_FILE const& project_file) noexcept {
-			if (auto t{ project_file.get_param_string(keys::video_quality) }) temp.video_quality = stoi(t);
-			if (auto t{ project_file.get_param_string(keys::audio_bit_rate) }) temp.audio_bit_rate = stoi(t);
-			if (auto t{ project_file.get_param_string(keys::is_accelerated) }) temp.is_accelerated = cmp_equal(stoi(t), BST_CHECKED);
-			if (auto t{ project_file.get_param_string(keys::is_hevc_preferable) }) temp.is_hevc_preferable = cmp_equal(stoi(t), TRUE);
-			return temp;
+		constexpr output_configuration& load(const PROJECT_FILE& project_file) noexcept {
+			auto vq{ project_file.get_param_string(keys::video_quality) };
+			g_temp.video_quality = vq
+				? stoi(vq)
+				: get_default<video_quality>();
+
+			auto br{ project_file.get_param_string(keys::audio_bit_rate) };
+			g_temp.audio_bit_rate = br
+				? stoi(br)
+				: get_default<audio_bit_rate>();
+
+			auto accel{ project_file.get_param_string(keys::is_accelerated) };
+			g_temp.is_accelerated = accel
+				? stoi(accel) == BST_CHECKED
+				: get_default<is_accelerated>();
+
+			auto hevc{ project_file.get_param_string(keys::is_hevc_preferable) };
+			g_temp.is_hevc_preferable = hevc
+				? stoi(hevc) == TRUE
+				: get_default<is_hevc_preferable>();
+
+			return g_temp;
 		}
 
-		constexpr bool store(PROJECT_FILE const& project_file) noexcept {
-			project_file.set_param_string(keys::video_quality, to_string(temp.video_quality).data());
-			project_file.set_param_string(keys::audio_bit_rate, to_string(temp.audio_bit_rate).data());
-			project_file.set_param_string(keys::is_accelerated, temp.is_accelerated ? "1" : "0");
-			project_file.set_param_string(keys::is_hevc_preferable, temp.is_hevc_preferable ? "1" : "0");
+		constexpr bool store(const PROJECT_FILE& project_file) noexcept {
+			project_file.set_param_string(keys::video_quality, to_string(g_temp.video_quality).data());
+			project_file.set_param_string(keys::audio_bit_rate, to_string(g_temp.audio_bit_rate).data());
+			project_file.set_param_string(keys::is_accelerated, g_temp.is_accelerated ? "1" : "0");
+			project_file.set_param_string(keys::is_hevc_preferable, g_temp.is_hevc_preferable ? "1" : "0");
 			return true;
 		}
 
@@ -99,12 +114,12 @@ namespace mfop {
 			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("160"));
 			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("192"));
 
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), temp.is_hevc_preferable);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), g_temp.is_hevc_preferable);
 
-			SetDlgItemInt(dialog, IDC_EDIT1, temp.video_quality, false);
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), temp.audio_bit_rate);
+			SetDlgItemInt(dialog, IDC_EDIT1, g_temp.video_quality, false);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), g_temp.audio_bit_rate);
 
-			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), temp.is_accelerated);
+			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), g_temp.is_accelerated);
 
 			return false;
 		}
@@ -120,11 +135,11 @@ namespace mfop {
 				}
 				break;
 			case IDOK:
-				temp.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2));
-				temp.video_quality = clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, false), 1u, 100u);
+				g_temp.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2));
+				g_temp.video_quality = clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, false), 1u, 100u);
 
-				temp.audio_bit_rate = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1));
-				temp.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1));
+				g_temp.audio_bit_rate = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1));
+				g_temp.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1));
 				[[fallthrough]];
 			case IDCANCEL:
 			default:
