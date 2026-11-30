@@ -12,96 +12,82 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
-#include <gsl/pointers>
-#include <gsl/util>
+
+#include <winrt/base.h>
+
 #include "aviutl2_sdk/logger2.h"
 #include "aviutl2_sdk/output2.h"
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
 #pragma warning(disable: 26433 26434 26456 28182)
-#include <wil/stl.h>
+#include <wil/result_macros.h>
 #pragma warning(pop)
+
+#include <gsl/pointers>
 
 import std;
 import mfop;
 
 using namespace std;
+using namespace wil;
 using namespace mfop;
 
 static LOG_HANDLE* aviutl_logger;
 static configure::output_configuration* config;
 
-constexpr auto utf8_to_utf16(
-	wil::zstring_view source,
-	wchar_t* dest = nullptr, int32_t dest_size = 0
-) {
-	return MultiByteToWideChar(
-		CP_UTF8,
-		MB_ERR_INVALID_CHARS,
-		source.data(), gsl::narrow_cast<int32_t>(source.size()),
-		dest, dest_size
+auto log_error(error&& failed) {
+	aviutl_logger->error(
+		aviutl_logger,
+		format(
+			L"{} ({}, in {})",
+			winrt::to_hstring(failed.error.message()).data(),
+			failed.error.value(),
+			winrt::to_hstring(failed.where).data()
+		).data()
 	);
-}
-
-constexpr auto widen_string(wil::zstring_view str) {
-	const auto required_size{ utf8_to_utf16(str) };
-	wstring wstr(required_size, L'\0');
-	utf8_to_utf16(str, wstr.data(), required_size);
-	return wstr;
+	return failed;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto output(OUTPUT_INFO* oip) noexcept {
-	const auto succeeded{ output_file(*oip, *config, *aviutl_logger) };
-
-	if (not succeeded) {
-		const auto received_error{ succeeded.error() };
-		aviutl_logger->error(
-			aviutl_logger,
-			format(
-				L"FAILED TO OUTPUT: {} ({}, in {})",
-				widen_string(received_error.code.message()),
-				received_error.code.value(),
-				widen_string(received_error.where)
-			).data()
-		);
-		return false;
-	}
-
-	aviutl_logger->info(aviutl_logger, L"Output completed successfully.");
-
-	return true;
+	const gsl::strict_not_null oip_not_null{ oip };
+	return output_file(*oip_not_null, *config, *aviutl_logger)
+		.transform_error(log_error)
+		.has_value();
 }
 
 constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
-	configure::open_dialog(window, instance);
+	const gsl::strict_not_null window_not_null{ window };
+	const gsl::strict_not_null instance_not_null{ instance };
+	configure::open_dialog(window_not_null, instance_not_null);
 	return true;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
-	config = &configure::load(*gsl::make_strict_not_null(project_file));
+	const gsl::strict_not_null project_file_not_null{project_file};
+	config = gsl::strict_not_null{ &configure::load(*project_file_not_null) };
 	return true;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto store_project_configuration(PROJECT_FILE* project_file) {
-	return configure::store(*gsl::make_strict_not_null(project_file));
+	const gsl::strict_not_null project_file_not_null{ project_file };
+	return configure::store(*project_file_not_null);
 }
 
 BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
-	ios_base::sync_with_stdio(false);
 	wil::DLLMain(instance, reason, reserved);
 	return TRUE;
 }
 
 extern "C" {
 	__declspec(dllexport) constexpr auto InitializeLogger(LOG_HANDLE* logger) noexcept {
-		aviutl_logger = logger;
+		aviutl_logger = gsl::strict_not_null{ logger };
 	}
 
 	__declspec(dllexport) constexpr auto GetOutputPluginTable() noexcept {

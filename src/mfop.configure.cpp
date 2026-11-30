@@ -22,12 +22,12 @@ module;
 #include <windowsx.h>
 #include "resource.h"
 
-#include "aviutl2_sdk/plugin2.h"
-
 #include <gsl/pointers>
 
+#include "aviutl2_sdk/plugin2.h"
+
 #define HANDLE_DIALOG_MSG(hwnd, message, fn) \
-	case (message): return SetDlgMsgResult(dialog, message, HANDLE_##message((hwnd), (wParam), (lParam), (fn)))
+	case (message): return SetDlgMsgResult(dialog, message, HANDLE_##message(gsl::strict_not_null{ hwnd }, (wParam), (lParam), (fn)))
 
 #define LOAD_PARAM(config, project_file, key) do { \
 	auto v{ project_file.get_param_string(get_param_key<key>()) }; \
@@ -51,137 +51,136 @@ import std;
 
 using namespace std;
 
-namespace mfop {
-	namespace configure {
-		enum struct audio_bit_rates {
-			kbps_96,
-			kbps_128,
-			kbps_160,
-			kbps_192
-		};
+namespace mfop::configure {
+enum struct audio_bit_rates {
+	kbps_96,
+	kbps_128,
+	kbps_160,
+	kbps_192
+};
 
-		template<typename Key>
-		consteval auto get_param_key() noexcept {
-			if (same_as<Key, video_quality>)
-				return "MFOutput: Video quality";
-			if (same_as<Key, audio_bit_rate>)
-				return "MFOutput: Audio bit rate";
-			if (same_as<Key, is_hevc_preferable>)
-				return "MFOutput: Is HEVC preferable?";
-			if (same_as<Key, is_accelerated>)
-				return "MFOutput: Is hardware acceleration used?";
+template<typename Key>
+consteval auto get_param_key() noexcept {
+	if (same_as<Key, video_quality>)
+		return "MFOutput: Video quality";
+	if (same_as<Key, audio_bit_rate>)
+		return "MFOutput: Audio bit rate";
+	if (same_as<Key, is_hevc_preferable>)
+		return "MFOutput: Is HEVC preferable?";
+	if (same_as<Key, is_accelerated>)
+		return "MFOutput: Is hardware acceleration used?";
 
-			unreachable();
+	unreachable();
+}
+
+template<typename Key>
+consteval auto get_default() noexcept {
+	if (same_as<Key, video_quality>)
+		return 70;
+	if (same_as<Key, audio_bit_rate>)
+		return to_underlying(audio_bit_rates::kbps_192);
+	if (same_as<Key, is_hevc_preferable>)
+		return FALSE;
+	if (same_as<Key, is_accelerated>)
+		return BST_UNCHECKED;
+
+
+	unreachable();
+}
+
+static constinit output_configuration g_temp{
+	get_default<video_quality>(),
+	get_default<audio_bit_rate>(),
+	get_default<is_hevc_preferable>(),
+	get_default<is_accelerated>()
+};
+
+constexpr output_configuration& load(const PROJECT_FILE& project_file) noexcept {
+	LOAD_PARAM(g_temp, project_file, video_quality);
+	LOAD_PARAM(g_temp, project_file, audio_bit_rate);
+	LOAD_PARAM(g_temp, project_file, is_hevc_preferable);
+	LOAD_PARAM(g_temp, project_file, is_accelerated);
+
+	return g_temp;
+}
+
+constexpr bool store(const PROJECT_FILE& project_file) noexcept {
+	STORE_PARAM(g_temp, project_file, video_quality);
+	STORE_PARAM(g_temp, project_file, audio_bit_rate);
+	STORE_PARAM(g_temp, project_file, is_hevc_preferable);
+	STORE_PARAM(g_temp, project_file, is_accelerated);
+
+	return true;
+}
+
+constexpr auto on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t) noexcept {
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("H.264"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("HEVC"));
+
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("96"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("128"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("160"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("192"));
+
+	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), g_temp.is_hevc_preferable);
+
+	SetDlgItemInt(dialog, IDC_EDIT1, g_temp.video_quality, false);
+	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), g_temp.audio_bit_rate);
+
+	Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), g_temp.is_accelerated);
+
+	return false;
+}
+
+constexpr auto on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept {
+	switch (id) {
+	case IDNO:
+		if (MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), get_default<is_hevc_preferable>());
+			SetDlgItemInt(dialog, IDC_EDIT1, get_default<video_quality>(), false);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), get_default<audio_bit_rate>());
+			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), get_default<is_accelerated>());
 		}
+		break;
+	case IDOK:
+		g_temp.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2));
+		g_temp.video_quality = clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, false), 1u, 100u);
 
-		template<typename Key>
-		consteval auto get_default() noexcept {
-			if (same_as<Key, video_quality>)
-				return 70;
-			if (same_as<Key, audio_bit_rate>)
-				return to_underlying(audio_bit_rates::kbps_192);
-			if (same_as<Key, is_hevc_preferable>)
-				return FALSE;
-			if (same_as<Key, is_accelerated>)
-				return BST_UNCHECKED;
-
-
-			unreachable();
-		}
-
-		static output_configuration g_temp{
-			get_default<video_quality>(),
-			get_default<audio_bit_rate>(),
-			get_default<is_hevc_preferable>(),
-			get_default<is_accelerated>()
-		};
-
-		constexpr output_configuration& load(const PROJECT_FILE& project_file) noexcept {
-			LOAD_PARAM(g_temp, project_file, video_quality);
-			LOAD_PARAM(g_temp, project_file, audio_bit_rate);
-			LOAD_PARAM(g_temp, project_file, is_hevc_preferable);
-			LOAD_PARAM(g_temp, project_file, is_accelerated);
-
-			return g_temp;
-		}
-
-		constexpr bool store(const PROJECT_FILE& project_file) noexcept {
-			STORE_PARAM(g_temp, project_file, video_quality);
-			STORE_PARAM(g_temp, project_file, audio_bit_rate);
-			STORE_PARAM(g_temp, project_file, is_hevc_preferable);
-			STORE_PARAM(g_temp, project_file, is_accelerated);
-
-			return true;
-		}
-
-		constexpr auto on_init_dialog(gsl::not_null<HWND> dialog, HWND, intptr_t) noexcept {
-			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("H.264"));
-			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("HEVC"));
-
-			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("96"));
-			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("128"));
-			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("160"));
-			ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("192"));
-
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), g_temp.is_hevc_preferable);
-
-			SetDlgItemInt(dialog, IDC_EDIT1, g_temp.video_quality, false);
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), g_temp.audio_bit_rate);
-
-			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), g_temp.is_accelerated);
-
-			return false;
-		}
-
-		constexpr auto on_command(gsl::not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept {
-			switch (id) {
-			case IDNO:
-				if (MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
-					ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), get_default<is_hevc_preferable>());
-					SetDlgItemInt(dialog, IDC_EDIT1, get_default<video_quality>(), false);
-					ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), get_default<audio_bit_rate>());
-					Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), get_default<is_accelerated>());
-				}
-				break;
-			case IDOK:
-				g_temp.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2));
-				g_temp.video_quality = clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, false), 1u, 100u);
-
-				g_temp.audio_bit_rate = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1));
-				g_temp.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1));
-				[[fallthrough]];
-			case IDCANCEL:
-			default:
-				EndDialog(dialog, id);
-				break;
-			}
-		}
-
-		constexpr intptr_t CALLBACK config_dialog_proc(
-			HWND dialog,
-			uint32_t message,
-			uintptr_t wParam,
-			[[maybe_unused]] intptr_t lParam
-		) noexcept {
-			switch (message) {
-				HANDLE_DIALOG_MSG(dialog, WM_INITDIALOG, on_init_dialog);
-				HANDLE_DIALOG_MSG(dialog, WM_COMMAND, on_command);
-
-			default:
-				return false;
-			}
-		}
-
-		constexpr void open_dialog(
-			gsl::not_null<HWND> window,
-			gsl::not_null<HINSTANCE> instance
-		) noexcept {
-			DialogBox(
-				instance,
-				MAKEINTRESOURCE(IDD_DIALOG1),
-				window,
-				config_dialog_proc
-			);
-		}
+		g_temp.audio_bit_rate = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1));
+		g_temp.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1));
+		[[fallthrough]];
+	case IDCANCEL:
+		EndDialog(dialog, id);
+		[[fallthrough]];
+	default:
+		break;
 	}
+}
+
+constexpr intptr_t CALLBACK config_dialog_proc(
+	HWND dialog,
+	uint32_t message,
+	uintptr_t wParam,
+	[[maybe_unused]] intptr_t lParam
+) noexcept {
+	switch (message) {
+		HANDLE_DIALOG_MSG(dialog, WM_INITDIALOG, on_init_dialog);
+		HANDLE_DIALOG_MSG(dialog, WM_COMMAND, on_command);
+
+	default:
+		return false;
+	}
+}
+
+constexpr void open_dialog(
+	gsl::strict_not_null<HWND> window,
+	gsl::strict_not_null<HINSTANCE> instance
+) noexcept {
+	DialogBox(
+		instance,
+		MAKEINTRESOURCE(IDD_DIALOG1),
+		window,
+		config_dialog_proc
+	);
+}
 }
