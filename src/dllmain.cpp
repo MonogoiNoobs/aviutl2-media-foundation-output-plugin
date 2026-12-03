@@ -13,8 +13,6 @@
 #define NOMINMAX
 #include <Windows.h>
 
-#include <winrt/base.h>
-
 #include "aviutl2_sdk/logger2.h"
 #include "aviutl2_sdk/output2.h"
 
@@ -23,6 +21,9 @@
 #pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/result_macros.h>
 #pragma warning(pop)
+
+#define WINRT_LEAN_AND_MEAN
+#include <winrt/base.h>
 
 #include <gsl/pointers>
 
@@ -36,26 +37,23 @@ using namespace mfop;
 static LOG_HANDLE* aviutl_logger;
 static configure::output_configuration* config;
 
-auto log_error(error&& failed) {
-	aviutl_logger->error(
-		aviutl_logger,
-		format(
-			L"{} ({}, in {})",
-			winrt::to_hstring(failed.error.message()).data(),
-			failed.error.value(),
-			winrt::to_hstring(failed.where).data()
-		).data()
-	);
-	return failed;
-}
-
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto output(OUTPUT_INFO* oip) noexcept {
 	const gsl::strict_not_null oip_not_null{ oip };
-	return output_file(*oip_not_null, *config, *aviutl_logger)
-		.transform_error(log_error)
-		.has_value();
+	try {
+		return output_file(*oip_not_null, *config, *aviutl_logger);
+	} catch (const winrt::hresult_error& failed) {
+		aviutl_logger->error(
+			aviutl_logger,
+			format(
+				L"{} ({})",
+				failed.message().data(),
+				failed.code().value
+			).data()
+		);
+		return false;
+	}
 }
 
 constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
@@ -68,7 +66,7 @@ constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
-	const gsl::strict_not_null project_file_not_null{project_file};
+	const gsl::strict_not_null project_file_not_null{ project_file };
 	config = gsl::strict_not_null{ &configure::load(*project_file_not_null) };
 	return true;
 }
@@ -81,7 +79,8 @@ constexpr auto store_project_configuration(PROJECT_FILE* project_file) {
 }
 
 BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
-	wil::DLLMain(instance, reason, reserved);
+	DLLMain(instance, reason, reserved);
+	setlocale(LC_ALL, ".UTF8");
 	return TRUE;
 }
 

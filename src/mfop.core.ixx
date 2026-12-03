@@ -15,16 +15,13 @@ import std;
 import :configure;
 
 namespace mfop {
-export {
-	struct error {
-		std::error_code error;
-		std::string where;
-	};
 
-	std::expected<std::error_code, error> output_file(
+export {
+	bool output_file(
 		const OUTPUT_INFO& oip,
 		const configure::output_configuration& configuration,
 		LOG_HANDLE& logger
 	);
 }
+
 }
