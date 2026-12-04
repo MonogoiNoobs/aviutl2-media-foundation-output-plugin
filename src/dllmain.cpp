@@ -22,10 +22,9 @@
 #include <wil/result_macros.h>
 #pragma warning(pop)
 
-#define WINRT_LEAN_AND_MEAN
-#include <winrt/base.h>
-
 #include <gsl/pointers>
+
+#include <clocale>
 
 import std;
 import mfop;
@@ -41,19 +40,7 @@ static configure::output_configuration* config;
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto output(OUTPUT_INFO* oip) noexcept {
 	const gsl::strict_not_null oip_not_null{ oip };
-	try {
-		return output_file(*oip_not_null, *config, *aviutl_logger);
-	} catch (const winrt::hresult_error& failed) {
-		aviutl_logger->error(
-			aviutl_logger,
-			format(
-				L"{} ({})",
-				failed.message().data(),
-				failed.code().value
-			).data()
-		);
-		return false;
-	}
+	return output_file(*oip_not_null, *config, *aviutl_logger);
 }
 
 constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
@@ -67,7 +54,7 @@ constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
 	const gsl::strict_not_null project_file_not_null{ project_file };
-	config = gsl::strict_not_null{ &configure::load(*project_file_not_null) };
+	config = &configure::load(*project_file_not_null);
 	return true;
 }
 
