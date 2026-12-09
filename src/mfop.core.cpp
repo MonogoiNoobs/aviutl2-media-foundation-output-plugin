@@ -58,9 +58,10 @@ using namespace wil;
 static LOG_HANDLE* aviutl_logger;
 
 namespace mfop {
+
 constexpr auto audio_bits_per_sample{ 16 };
 
-constexpr auto null_stream_index{ -1 };
+constexpr auto buffer_alignment{ 32 };
 
 struct stream {
 	uint32_t index;
@@ -78,12 +79,12 @@ struct aligned_bytes_allocator {
 
 	[[nodiscard]] value_type* allocate(size_t n) noexcept {
 		[[gsl::suppress("r.11", justification: "アホ死ね")]]
-		return static_cast<value_type*>(::operator new[](n, align_val_t{ 32 }, nothrow));
+		return static_cast<value_type*>(::operator new[](n, align_val_t{ buffer_alignment }, nothrow));
 	}
 
 	void deallocate(value_type* p, size_t) noexcept {
 		[[gsl::suppress("r.11", justification: "誹謗中傷に言葉を返さず、沈黙を守ることは賢者の道である。")]]
-		::operator delete[](p, align_val_t{ 32 }, nothrow);
+		::operator delete[](p, align_val_t{ buffer_alignment }, nothrow);
 	}
 
 	template<typename U>
@@ -195,14 +196,16 @@ constexpr winrt::guid get_suitable_output_video_format_guid(
 }
 
 writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, size_t size) {
-	auto ptr{ start_lifetime_as_array<std::byte>(begin, size) };
-	return { assume_aligned<32>(ptr), size };
+	using std::byte;
+	auto ptr{ start_lifetime_as_array<byte>(begin, size) };
+	auto aligned_ptr{ assume_aligned<buffer_alignment>(ptr) };
+	return { aligned_ptr, size };
 }
 
 byte_span get_input_span(const OUTPUT_INFO& oip, int32_t frame) {
 	auto ptr{ oip.func_get_video(frame, FCC('YUY2')) };
 	const auto size{ 2uz * oip.w * oip.h };
-	const gsl::strict_not_null ptr_not_null{ ptr };
+	const auto ptr_not_null{ gsl::make_strict_not_null(ptr) };
 	return to_byte_span(ptr_not_null, size);
 }
 
@@ -211,7 +214,7 @@ byte_span get_input_span(const OUTPUT_INFO& oip, int32_t n, int32_t max_samples)
 	auto ptr{ oip.func_get_audio(n, max_samples, &actual_samples, WAVE_FORMAT_PCM) };
 	if (actual_samples <= 0) return {};
 
-	const gsl::strict_not_null ptr_not_null{ ptr };
+	const auto ptr_not_null{ gsl::make_strict_not_null(ptr) };
 	return to_byte_span(ptr_not_null, actual_samples);
 }
 
@@ -361,7 +364,7 @@ streams make_input_media_types(
 	return { move(video_stream), move(audio_stream) };
 }
 
-auto send_sample(IMFSinkWriter& sink_writer, const sample_buffer& data) {
+auto send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
 	const auto sample{ [&] {
 		com_ptr<IMFSample> temp{};
 		winrt::check_hresult(MFCreateSample(out_ptr(temp)));
@@ -440,7 +443,7 @@ auto make_output_media_type(IMFMediaType& input_media_type, const winrt::guid& o
 	return temp;
 }
 
-auto configure_output(
+uint32_t configure_output(
 	IMFSinkWriter& sink_writer,
 	IMFMediaType& input_media_type,
 	const winrt::guid& output_video_format
@@ -470,7 +473,7 @@ auto make_output_media_type(
 	return temp;
 }
 
-auto configure_output(
+uint32_t configure_output(
 	IMFSinkWriter& sink_writer,
 	IMFMediaType& input_media_type,
 	integral auto output_bit_rate,
@@ -486,7 +489,7 @@ auto configure_output(
 
 auto configure_video_input(
 	IMFSinkWriter& sink_writer,
-	unsigned long index,
+	uint32_t index,
 	uint32_t quality,
 	const winrt::guid& output_video_format,
 	IMFMediaType& input_video_media_type
@@ -601,7 +604,7 @@ auto make_media_buffer(
 	IMFMediaType& input_media_type,
 	nanoseconds time_stamp,
 	uint32_t minimal_length = 0,
-	uint32_t minimal_alignment = 32
+	uint32_t minimal_alignment = buffer_alignment
 ) {
 	com_ptr<IMFMediaBuffer> temp{};
 	winrt::check_hresult(MFCreateMediaBufferFromMediaType(
@@ -625,7 +628,7 @@ auto copy_frame(IMFMediaBuffer& buffer, byte_span pixels) {
 	winrt::check_hresult(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
 	auto defer{ scope_exit([&] { winrt::check_hresult(video_2d_buffer->Unlock2D()); }) };
 
-	const gsl::strict_not_null buffer_begin_not_null{ buffer_begin };
+	const auto buffer_begin_not_null{ gsl::make_strict_not_null(buffer_begin) };
 	const auto dest{ to_byte_span(buffer_begin_not_null, buffer_size) };
 
 	ranges::copy(pixels, dest.begin());
@@ -675,7 +678,7 @@ auto copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 	winrt::check_hresult(buffer.Lock(&buffer_begin, &buffer_size, nullptr));
 	auto defer{ scope_exit([&] { buffer.Unlock(); }) };
 
-	const gsl::strict_not_null buffer_begin_not_null{ buffer_begin };
+	const auto buffer_begin_not_null{ gsl::make_strict_not_null(buffer_begin) };
 	const auto dest{ to_byte_span(buffer_begin_not_null, buffer_size) };
 
 	ranges::copy(pcm, dest.begin());
@@ -697,8 +700,6 @@ auto write_sample(
 
 	const auto audio_data{ get_input_span(oip, n, max_samples) };
 	if (audio_data.empty()) return true;
-	if (not in_range<uint32_t>(audio_data.size()))
-		throw winrt::hresult_out_of_bounds{ L"Given buffer too large" };
 
 	static constexpr signed_integral auto a{ duration_cast<nanoseconds>(0.01s).count() };
 
@@ -729,12 +730,22 @@ inline auto MFStartup(unsigned long flags = MFSTARTUP_FULL) {
 
 auto check_info(const OUTPUT_INFO& oip) {
 	if (not has_any_input(oip.flag))
-		throw winrt::hresult_invalid_argument{ L"this session: no input found" };
+		throw winrt::hresult_invalid_argument{ L"No input found" };
 
 	const auto extension{ filesystem::path{ oip.savefile }.extension() };
 
 	if (is_audio_extension(extension) and not has_audio(oip.flag))
-		throw winrt::hresult_invalid_argument{ L"this session: you've just tried to output audio WITHOUT audio" };
+		throw winrt::hresult_invalid_argument{ L"You've just tried to output audio WITHOUT audio!" };
+}
+
+auto log_configuration(const configure::output_configuration& configuration, LOG_HANDLE& logger) {
+	logger.info(&logger, format(
+		L"MP4 video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
+		configuration.is_hevc_preferable ? L"HEVC" : L"H.264",
+		configuration.video_quality,
+		(1 << 5) * (3 + configuration.audio_bit_rate),
+		configuration.is_accelerated
+	).data());
 }
 
 bool output_file(
@@ -753,60 +764,57 @@ bool output_file(
 
 	const auto [sink_writer, streams] { sink_writer_with_streams };
 	const auto [video_stream, audio_stream] { streams };
-	auto defer_sink_writer{ scope_exit([&] { winrt::check_hresult(sink_writer->Finalize()); }) };
-	auto defer_finalizing_message{ scope_exit([&] { aviutl_logger->info(aviutl_logger, L"Finalizing. It may take a while..."); }) };
-	auto defer_aborting_message{ scope_exit([&] { aviutl_logger->info(aviutl_logger, L"Aborting..."); }) };
 
-	aviutl_logger->info(aviutl_logger, format(
-		L"MP4 video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
-		configuration.is_hevc_preferable ? L"HEVC" : L"H.264",
-		configuration.video_quality,
-		(1 << 5) * (3 + configuration.audio_bit_rate),
-		configuration.is_accelerated
-	).data());
+	auto deferred_sink_writer{ scope_exit([&] { winrt::check_hresult(sink_writer->Finalize()); }) };
+	auto deferred_finalizing_message{ scope_exit([&] { logger.info(&logger, L"Finalizing. It may take a while..."); }) };
+	auto deferred_aborting_message{ scope_exit([&] { logger.info(&logger, L"Aborting..."); }) };
+
+	log_configuration(configuration, logger);
 
 	oip.func_set_buffer_size(8, 8);
 
 	try {
 		if (video_stream.has_value()) {
-			aviutl_logger->info(aviutl_logger, L"Video stream found; sending samples to the writer...");
+			logger.info(&logger, L"Video stream found; sending samples to the writer...");
 
 			const auto video_time_stamp{ get_average_time_per_frame(*video_stream->media_types.first) };
 
-			for (auto f : views::iota(0, oip.n))
-				if (not write_sample(oip, *sink_writer, f, *video_stream, configuration.is_accelerated, video_time_stamp)) {
-					defer_finalizing_message.release();
+			for (auto f : views::iota(0, oip.n)) {
+				const auto is_aborted{ not write_sample(oip, *sink_writer, f, *video_stream, configuration.is_accelerated, video_time_stamp) };
+				if (is_aborted) {
+					deferred_finalizing_message.release();
 					return false;
 				}
+			}
 		}
 
 		if (audio_stream.has_value()) {
-			aviutl_logger->info(aviutl_logger, L"Audio stream found; sending samples to the writer...");
+			logger.info(&logger, L"Audio stream found; sending samples to the writer...");
 
-			for (auto n{ 0 }; n < oip.audio_n; n += oip.audio_rate)
-				if (not write_sample(oip, *sink_writer, n, *audio_stream)) {
-					defer_finalizing_message.release();
+			for (auto n{ 0 }; n < oip.audio_n; n += oip.audio_rate) {
+				const auto is_aborted{ not write_sample(oip, *sink_writer, n, *audio_stream) };
+				if (is_aborted) {
+					deferred_finalizing_message.release();
 					return false;
 				}
+			}
 		}
 	} catch (const winrt::hresult_error& failed) {
-		defer_finalizing_message.release();
-		aviutl_logger->error(
-			aviutl_logger,
-			format(
-				L"{} (0x{:08X})",
-				failed.message().data(),
-				bit_cast<uint32_t>(failed.code().value)
-			).data()
-		);
+		deferred_finalizing_message.release();
+		logger.error(&logger, format(
+			L"{} (0x{:08X})",
+			failed.message().data(),
+			bit_cast<uint32_t>(failed.code().value)
+		).data());
 		return false;
 	} catch (...) {
-		defer_finalizing_message.release();
-		aviutl_logger->error(aviutl_logger, L"An unexpected error occurred.");
+		deferred_finalizing_message.release();
+		logger.error(&logger, L"An unexpected error occurred.");
 		return false;
 	}
 
-	defer_aborting_message.release();
+	deferred_aborting_message.release();
 	return true;
 }
+
 }

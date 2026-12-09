@@ -24,8 +24,6 @@
 
 #include <gsl/pointers>
 
-#include <clocale>
-
 import std;
 import mfop;
 
@@ -39,13 +37,13 @@ static configure::output_configuration* config;
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto output(OUTPUT_INFO* oip) noexcept {
-	const gsl::strict_not_null oip_not_null{ oip };
+	const auto oip_not_null{ gsl::make_strict_not_null(oip) };
 	return output_file(*oip_not_null, *config, *aviutl_logger);
 }
 
 constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
-	const gsl::strict_not_null window_not_null{ window };
-	const gsl::strict_not_null instance_not_null{ instance };
+	const auto window_not_null{ gsl::make_strict_not_null(window) };
+	const auto instance_not_null{ gsl::make_strict_not_null(instance) };
 	configure::open_dialog(window_not_null, instance_not_null);
 	return true;
 }
@@ -53,7 +51,7 @@ constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
-	const gsl::strict_not_null project_file_not_null{ project_file };
+	const auto project_file_not_null{ gsl::make_strict_not_null(project_file) };
 	config = &configure::load(*project_file_not_null);
 	return true;
 }
@@ -61,19 +59,19 @@ constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto store_project_configuration(PROJECT_FILE* project_file) {
-	const gsl::strict_not_null project_file_not_null{ project_file };
+	const auto project_file_not_null{ gsl::make_strict_not_null(project_file) };
 	return configure::store(*project_file_not_null);
 }
 
 BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
 	DLLMain(instance, reason, reserved);
-	setlocale(LC_ALL, ".UTF8");
+	setlocale(0, ".UTF8");
 	return TRUE;
 }
 
 extern "C" {
 	__declspec(dllexport) constexpr auto InitializeLogger(LOG_HANDLE* logger) noexcept {
-		aviutl_logger = gsl::strict_not_null{ logger };
+		aviutl_logger = gsl::make_strict_not_null(logger);
 	}
 
 	__declspec(dllexport) constexpr auto GetOutputPluginTable() noexcept {
