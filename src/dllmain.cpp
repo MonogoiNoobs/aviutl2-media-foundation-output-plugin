@@ -37,30 +37,29 @@ static configure::output_configuration* config;
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto output(OUTPUT_INFO* oip) noexcept {
-	const auto oip_not_null{ gsl::make_strict_not_null(oip) };
-	return output_file(*oip_not_null, *config, *aviutl_logger);
+	if (oip == nullptr or config == nullptr or aviutl_logger == nullptr) return false;
+	return output_file(*oip, *config, *aviutl_logger);
 }
 
 constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
-	const auto window_not_null{ gsl::make_strict_not_null(window) };
-	const auto instance_not_null{ gsl::make_strict_not_null(instance) };
-	configure::open_dialog(window_not_null, instance_not_null);
+	if (window == nullptr or instance == nullptr) return false;
+	configure::open_dialog(gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
 	return true;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
-	const auto project_file_not_null{ gsl::make_strict_not_null(project_file) };
-	config = &configure::load(*project_file_not_null);
+	if (project_file == nullptr) return false;
+	config = &configure::load(*project_file);
 	return true;
 }
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 constexpr auto store_project_configuration(PROJECT_FILE* project_file) {
-	const auto project_file_not_null{ gsl::make_strict_not_null(project_file) };
-	return configure::store(*project_file_not_null);
+	if (project_file == nullptr) return false;
+	return configure::store(*project_file);
 }
 
 BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
@@ -71,7 +70,7 @@ BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* res
 
 extern "C" {
 	__declspec(dllexport) constexpr auto InitializeLogger(LOG_HANDLE* logger) noexcept {
-		aviutl_logger = gsl::make_strict_not_null(logger);
+		aviutl_logger = logger;
 	}
 
 	__declspec(dllexport) constexpr auto GetOutputPluginTable() noexcept {

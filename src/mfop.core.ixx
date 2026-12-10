@@ -21,7 +21,7 @@ export {
 		const OUTPUT_INFO& oip,
 		const configure::output_configuration& configuration,
 		LOG_HANDLE& logger
-	);
+	) noexcept;
 }
 
 }

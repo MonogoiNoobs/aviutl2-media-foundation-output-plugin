@@ -30,8 +30,12 @@ module;
 	case (message): return SetDlgMsgResult(dialog, message, HANDLE_##message(gsl::strict_not_null{ hwnd }, (wParam), (lParam), (fn)))
 
 #define LOAD_PARAM(config, project_file, key) do { \
-	auto v{ project_file.get_param_string(get_param_key<key>()) }; \
-	config. ##key = v ? stoi(v) : get_default<key>(); \
+	try { \
+		auto v{ project_file.get_param_string(get_param_key<key>()) }; \
+		config. ##key = v ? stoi(v) : get_default<key>(); \
+	} catch (...) { \
+		config. ##key = get_default<key>(); \
+	} \
 } while (0)
 
 #define STORE_PARAM(config, project_file, key) do {\
@@ -95,16 +99,27 @@ static constinit output_configuration g_temp{
 	get_default<is_accelerated>()
 };
 
-constexpr output_configuration& load(const PROJECT_FILE& project_file) noexcept {
+constexpr output_configuration& load(const PROJECT_FILE& project_file) {
 	LOAD_PARAM(g_temp, project_file, video_quality);
 	LOAD_PARAM(g_temp, project_file, audio_bit_rate);
 	LOAD_PARAM(g_temp, project_file, is_hevc_preferable);
 	LOAD_PARAM(g_temp, project_file, is_accelerated);
 
+	// A hand-edited or corrupted project file must not put the dialog or
+	// the encoder into an out-of-range state.
+	g_temp.video_quality = clamp(g_temp.video_quality, 1, 100);
+	g_temp.audio_bit_rate = clamp(
+		g_temp.audio_bit_rate,
+		to_underlying(audio_bit_rates::kbps_96),
+		to_underlying(audio_bit_rates::kbps_192)
+	);
+	g_temp.is_hevc_preferable = g_temp.is_hevc_preferable != FALSE;
+	g_temp.is_accelerated = g_temp.is_accelerated != BST_UNCHECKED ? BST_CHECKED : BST_UNCHECKED;
+
 	return g_temp;
 }
 
-constexpr bool store(const PROJECT_FILE& project_file) noexcept {
+constexpr bool store(const PROJECT_FILE& project_file) {
 	STORE_PARAM(g_temp, project_file, video_quality);
 	STORE_PARAM(g_temp, project_file, audio_bit_rate);
 	STORE_PARAM(g_temp, project_file, is_hevc_preferable);
@@ -175,7 +190,7 @@ constexpr intptr_t CALLBACK config_dialog_proc(
 constexpr void open_dialog(
 	gsl::strict_not_null<HWND> window,
 	gsl::strict_not_null<HINSTANCE> instance
-) noexcept {
+) {
 	DialogBox(
 		instance,
 		MAKEINTRESOURCE(IDD_DIALOG1),

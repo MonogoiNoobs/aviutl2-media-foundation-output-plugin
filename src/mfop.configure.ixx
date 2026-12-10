@@ -20,7 +20,7 @@ import std;
 
 namespace mfop::configure {
 export {
-	constexpr void open_dialog(gsl::strict_not_null<HWND> window, gsl::strict_not_null <HINSTANCE> instance) noexcept;
+	constexpr void open_dialog(gsl::strict_not_null<HWND> window, gsl::strict_not_null <HINSTANCE> instance);
 
 	enum struct video_quality: std::int32_t {};
 	enum struct audio_bit_rate: std::int32_t {};
@@ -34,8 +34,8 @@ export {
 		std::underlying_type<is_accelerated>::type is_accelerated;
 	};
 
-	output_configuration constexpr& load(PROJECT_FILE const& project_file) noexcept;
-	constexpr bool store(PROJECT_FILE const& project_file) noexcept;
+	output_configuration constexpr& load(PROJECT_FILE const& project_file);
+	constexpr bool store(PROJECT_FILE const& project_file);
 }
 }
 
