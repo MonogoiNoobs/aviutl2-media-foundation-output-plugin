@@ -642,7 +642,7 @@ auto make_media_buffer(
 	return temp;
 }
 
-auto copy_frame(IMFMediaBuffer& buffer, byte_span pixels, size_t row_bytes) {
+auto copy_frame(IMFMediaBuffer& buffer, byte_span pixels, int32_t width, int32_t height, bool is_nv12) {
 	auto video_2d_buffer{ com_query<IMF2DBuffer2>(&buffer) };
 
 	uint8_t* scanline{};
@@ -653,20 +653,45 @@ auto copy_frame(IMFMediaBuffer& buffer, byte_span pixels, size_t row_bytes) {
 	winrt::check_hresult(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
 	auto defer{ scope_exit([&] { winrt::check_hresult(video_2d_buffer->Unlock2D()); }) };
 
-	if (row_bytes == 0 or pixels.size() % row_bytes != 0)
-		throw winrt::hresult_invalid_argument{ L"Frame size is not a whole number of rows" };
-	if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
-		throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
+	const auto w{ gsl::narrow<size_t>(width) };
+	const auto h{ gsl::narrow<size_t>(height) };
+	const auto expected_size{ is_nv12 ? w * h * 3 / 2 : 2 * w * h };
+	if (w == 0 or h == 0 or pixels.size() != expected_size or (is_nv12 and h % 2 != 0))
+		throw winrt::hresult_invalid_argument{ L"Frame size does not match the format" };
 
-	const auto rows{ pixels.size() / row_bytes };
 	const auto buffer_begin_addr{ reinterpret_cast<intptr_t>(buffer_begin) };
 	const auto buffer_end_addr{ buffer_begin_addr + buffer_size };
-	for (auto row : views::iota(0uz, rows)) {
-		const auto dest_addr{ reinterpret_cast<intptr_t>(scanline) + static_cast<intptr_t>(row) * stride };
-		if (dest_addr < buffer_begin_addr or dest_addr + gsl::narrow<intptr_t>(row_bytes) > buffer_end_addr)
+
+	// MFCopyImage copies one plane and knows nothing about the size of
+	// the destination buffer, so check the extent before handing over.
+	auto copy_plane{ [&](byte_span src, size_t row_bytes, size_t rows, size_t dest_row_offset) {
+		if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
+			throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
+		if (src.size() != row_bytes * rows)
+			throw winrt::hresult_invalid_argument{ L"Plane size does not match its dimensions" };
+
+		const auto first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
+		const auto last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
+		const auto low{ first_row < last_row ? first_row : last_row };
+		const auto high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
+		if (low < buffer_begin_addr or high > buffer_end_addr)
 			throw winrt::hresult_out_of_bounds{ L"2D buffer is smaller than the frame" };
-		const auto dest{ to_byte_span(gsl::make_strict_not_null(reinterpret_cast<void*>(dest_addr)), row_bytes) };
-		ranges::copy(pixels.subspan(row * row_bytes, row_bytes), dest.begin());
+
+		winrt::check_hresult(MFCopyImage(
+			reinterpret_cast<BYTE*>(first_row),
+			stride,
+			reinterpret_cast<const BYTE*>(src.data()),
+			gsl::narrow<LONG>(row_bytes),
+			gsl::narrow<DWORD>(row_bytes),
+			gsl::narrow<DWORD>(rows)
+		));
+	} };
+
+	if (is_nv12) {
+		copy_plane(pixels.first(w * h), w, h, 0);
+		copy_plane(pixels.subspan(w * h), w, h / 2, h);
+	} else {
+		copy_plane(pixels, 2 * w, h, 0);
 	}
 
 	// MSDN's a bald-faced liar and seriously values redundancy.
@@ -693,10 +718,9 @@ auto write_sample(
 	const auto yuy2{ get_input_span(oip, f) };
 	if (is_accelerated) {
 		const auto nv12{ convert_to_nv12(yuy2, 2uz * oip.w) };
-		// NV12 rows (Y plane, then interleaved UV plane) are width bytes each.
-		copy_frame(*buffer, nv12, gsl::narrow<size_t>(oip.w));
+		copy_frame(*buffer, nv12, oip.w, oip.h, true);
 	} else {
-		copy_frame(*buffer, yuy2, 2uz * gsl::narrow<size_t>(oip.w));
+		copy_frame(*buffer, yuy2, oip.w, oip.h, false);
 	}
 
 	send_sample(
