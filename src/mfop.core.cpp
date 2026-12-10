@@ -270,8 +270,8 @@ auto make_d3d_manager(ID3D11Device& d3d11_device) {
 	return dxgi_device_manager;
 }
 
-auto enable_mp4_fast_start(IMFAttributes& attr) {
-	winrt::check_hresult(attr.SetUINT32(MF_MPEG4SINK_MOOV_BEFORE_MDAT, true));
+auto set_mp4_container(IMFAttributes& attr) {
+	winrt::check_hresult(attr.SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4));
 }
 
 auto make_media_type() {
@@ -398,7 +398,7 @@ auto make_sink_writer_attributes(bool is_accelerated, bool is_mp4) {
 	// frames from queueing without bound when the encoder is slower
 	// than frame rendering (software encoding in particular).
 
-	if (is_mp4) [[likely]] enable_mp4_fast_start(*temp);
+	if (is_mp4) [[likely]] set_mp4_container(*temp);
 
 	if (is_accelerated) {
 		auto d3d_device{ make_d3d11_device() };
@@ -412,9 +412,10 @@ auto make_sink_writer_attributes(bool is_accelerated, bool is_mp4) {
 
 auto make_sink_writer(
 	zwstring_view output_name,
-	bool is_accelerated
+	bool is_accelerated,
+	bool is_mp4
 ) {
-	const auto sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, false) };
+	const auto sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, is_mp4) };
 
 	com_ptr<IMFSinkWriter> sink_writer{};
 	winrt::check_hresult(
@@ -425,55 +426,6 @@ auto make_sink_writer(
 			out_ptr(sink_writer)
 		)
 	);
-
-	return sink_writer;
-}
-
-// Regular MP4 (not fragmented) with moov before mdat. Going through
-// MFCreateSinkWriterFromURL with MFTranscodeContainerType_MPEG4 and
-// MF_MPEG4SINK_MOOV_BEFORE_MDAT fails in Finalize with E_ACCESSDENIED,
-// so create the MPEG-4 media sink directly and set the attribute on it.
-auto make_mp4_sink_writer(
-	zwstring_view output_name,
-	bool is_accelerated,
-	IMFMediaType* output_video_media_type,
-	IMFMediaType* output_audio_media_type
-) {
-	com_ptr<IMFByteStream> byte_stream{};
-	winrt::check_hresult(MFCreateFile(
-		MF_ACCESSMODE_WRITE,
-		MF_OPENMODE_DELETE_IF_EXIST,
-		MF_FILEFLAGS_NONE,
-		str_raw_ptr(output_name),
-		out_ptr(byte_stream)
-	));
-
-	com_ptr<IMFMediaSink> media_sink{};
-	winrt::check_hresult(MFCreateMPEG4MediaSink(
-		byte_stream.get(),
-		output_video_media_type,
-		output_audio_media_type,
-		out_ptr(media_sink)
-	));
-
-	// The attribute belongs to the media sink. Whether the sink exposes
-	// IMFAttributes is not documented, so log the outcome either way.
-	auto moov_attribute_set{ false };
-	if (auto sink_attributes{ media_sink.try_query<IMFAttributes>() }) {
-		moov_attribute_set = SUCCEEDED(sink_attributes->SetUINT32(MF_MPEG4SINK_MOOV_BEFORE_MDAT, true));
-	}
-	aviutl_logger->info(aviutl_logger, moov_attribute_set
-		? L"MF_MPEG4SINK_MOOV_BEFORE_MDAT set on the MPEG-4 media sink."
-		: L"Could not set MF_MPEG4SINK_MOOV_BEFORE_MDAT on the MPEG-4 media sink.");
-
-	const auto sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, true) };
-
-	com_ptr<IMFSinkWriter> sink_writer{};
-	winrt::check_hresult(MFCreateSinkWriterFromMediaSink(
-		media_sink.get(),
-		sink_writer_attributes.get(),
-		out_ptr(sink_writer)
-	));
 
 	return sink_writer;
 }
@@ -661,15 +613,7 @@ pair<com_ptr<IMFSinkWriter>, streams> make_initialized_sink_writer(
 	if (streams.second.has_value())
 		output_audio_media_type = make_output_media_type(*streams.second->media_types.first, configuration.audio_bit_rate, is_wma);
 
-	auto sink_writer{ is_mp4
-		? make_mp4_sink_writer(
-			oip.savefile,
-			configuration.is_accelerated,
-			output_video_media_type.has_value() ? output_video_media_type.value().get() : nullptr,
-			output_audio_media_type.has_value() ? output_audio_media_type.value().get() : nullptr
-		)
-		: make_sink_writer(oip.savefile, configuration.is_accelerated)
-	};
+	auto sink_writer{ make_sink_writer(oip.savefile, configuration.is_accelerated, is_mp4) };
 
 	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, is_wma);
 
@@ -867,6 +811,206 @@ auto log_configuration(const configure::output_configuration& configuration, LOG
 	).data());
 }
 
+
+// Fast start by post-processing: move the moov box before mdat and
+// shift the chunk offsets (stco/co64) by the size of moov. The sink
+// writer cannot do this itself: MF_MPEG4SINK_MOOV_BEFORE_MDAT fails in
+// Finalize with E_ACCESSDENIED, and MFTranscodeContainerType_FMPEG4
+// produces fragmented MP4 instead of a regular fast-start MP4.
+
+struct mp4_box {
+	uint64_t offset;
+	uint64_t size;
+	array<char, 4> type;
+};
+
+constexpr auto read_be32(const unsigned char* p) {
+	return (static_cast<uint32_t>(p[0]) << 24)
+		| (static_cast<uint32_t>(p[1]) << 16)
+		| (static_cast<uint32_t>(p[2]) << 8)
+		| static_cast<uint32_t>(p[3]);
+}
+
+constexpr auto read_be64(const unsigned char* p) {
+	return (static_cast<uint64_t>(read_be32(p)) << 32) | read_be32(p + 4);
+}
+
+constexpr auto write_be32(unsigned char* p, uint32_t value) {
+	p[0] = static_cast<unsigned char>(value >> 24);
+	p[1] = static_cast<unsigned char>(value >> 16);
+	p[2] = static_cast<unsigned char>(value >> 8);
+	p[3] = static_cast<unsigned char>(value);
+}
+
+constexpr auto write_be64(unsigned char* p, uint64_t value) {
+	write_be32(p, static_cast<uint32_t>(value >> 32));
+	write_be32(p + 4, static_cast<uint32_t>(value));
+}
+
+auto read_top_level_boxes(ifstream& input, uint64_t file_size) {
+	vector<mp4_box> boxes;
+	uint64_t offset{ 0 };
+	while (offset + 8 <= file_size) {
+		array<unsigned char, 16> header{};
+		input.seekg(gsl::narrow<streamoff>(offset));
+		input.read(reinterpret_cast<char*>(header.data()), 8);
+		if (not input) break;
+
+		uint64_t size{ read_be32(header.data()) };
+		auto header_size{ 8uz };
+		if (size == 1) {
+			input.read(reinterpret_cast<char*>(header.data() + 8), 8);
+			if (not input) break;
+			size = read_be64(header.data() + 8);
+			header_size = 16;
+		} else if (size == 0) {
+			size = file_size - offset;
+		}
+		if (size < header_size or offset + size > file_size) break;
+
+		mp4_box box{ offset, size, {} };
+		ranges::copy_n(header.begin() + 4, 4, box.type.begin());
+		boxes.push_back(box);
+		offset += size;
+	}
+	return boxes;
+}
+
+// Add delta to every stco/co64 entry in the moov box held in memory.
+// Returns false if a 32-bit offset would overflow.
+bool adjust_chunk_offsets(span<unsigned char> box, uint64_t delta) {
+	static constexpr array container_types{
+		array{ 'm', 'o', 'o', 'v' },
+		array{ 't', 'r', 'a', 'k' },
+		array{ 'm', 'd', 'i', 'a' },
+		array{ 'm', 'i', 'n', 'f' },
+		array{ 's', 't', 'b', 'l' }
+	};
+
+	size_t offset{ 0 };
+	while (offset + 8 <= box.size()) {
+		const auto size32{ read_be32(box.data() + offset) };
+		uint64_t size{ size32 };
+		auto header_size{ 8uz };
+		if (size32 == 1) {
+			if (offset + 16 > box.size()) return false;
+			size = read_be64(box.data() + offset + 8);
+			header_size = 16;
+		} else if (size32 == 0) {
+			size = box.size() - offset;
+		}
+		if (size < header_size or offset + size > box.size()) return false;
+
+		array<char, 4> type{};
+		ranges::copy_n(box.begin() + offset + 4, 4, type.begin());
+		auto payload{ box.subspan(offset + header_size, gsl::narrow<size_t>(size) - header_size) };
+
+		if (ranges::contains(container_types, type)) {
+			if (not adjust_chunk_offsets(payload, delta)) return false;
+		} else if (type == array{ 's', 't', 'c', 'o' } or type == array{ 'c', 'o', '6', '4' }) {
+			const auto entry_size{ type[0] == 's' ? 4uz : 8uz };
+			if (payload.size() < 8) return false;
+			const auto entry_count{ read_be32(payload.data() + 4) };
+			if (payload.size() < 8 + entry_count * entry_size) return false;
+			for (auto i : views::iota(0u, entry_count)) {
+				auto* entry{ payload.data() + 8 + i * entry_size };
+				if (entry_size == 4) {
+					const auto value{ static_cast<uint64_t>(read_be32(entry)) + delta };
+					if (value > numeric_limits<uint32_t>::max()) return false;
+					write_be32(entry, gsl::narrow<uint32_t>(value));
+				} else {
+					write_be64(entry, read_be64(entry) + delta);
+				}
+			}
+		}
+		offset += gsl::narrow<size_t>(size);
+	}
+	return offset == box.size();
+}
+
+auto copy_range(ifstream& input, ofstream& output, uint64_t begin, uint64_t end) {
+	vector<char> buffer(1024 * 1024);
+	input.seekg(gsl::narrow<streamoff>(begin));
+	auto remaining{ end - begin };
+	while (remaining > 0) {
+		const auto chunk{ remaining < buffer.size() ? remaining : static_cast<uint64_t>(buffer.size()) };
+		input.read(buffer.data(), gsl::narrow<streamsize>(chunk));
+		if (input.gcount() != gsl::narrow<streamsize>(chunk)) return false;
+		output.write(buffer.data(), gsl::narrow<streamsize>(chunk));
+		if (not output) return false;
+		remaining -= chunk;
+	}
+	return true;
+}
+
+// Returns true when the file is fast-start afterwards (or already was).
+// On failure the original file is left untouched.
+auto relocate_moov_before_mdat(const filesystem::path& path) {
+	ifstream input{ path, ios::binary };
+	if (not input) return false;
+
+	const auto file_size{ filesystem::file_size(path) };
+	const auto boxes{ read_top_level_boxes(input, file_size) };
+
+	const auto find_box{ [&](array<char, 4> type) -> const mp4_box* {
+		const auto it{ ranges::find(boxes, type, &mp4_box::type) };
+		return it == boxes.end() ? nullptr : &*it;
+	} };
+	const auto* moov{ find_box(array{ 'm', 'o', 'o', 'v' }) };
+	const auto* mdat{ find_box(array{ 'm', 'd', 'a', 't' }) };
+	if (moov == nullptr or mdat == nullptr) return false;
+	if (moov->offset < mdat->offset) return true;
+
+	// Read moov and shift its chunk offsets by its own size: everything
+	// from mdat onwards moves that far when moov is inserted before it.
+	vector<unsigned char> moov_data(gsl::narrow<size_t>(moov->size));
+	input.seekg(gsl::narrow<streamoff>(moov->offset));
+	input.read(reinterpret_cast<char*>(moov_data.data()), gsl::narrow<streamsize>(moov_data.size()));
+	if (not input) return false;
+	if (not adjust_chunk_offsets(moov_data, moov->size)) return false;
+
+	auto temp_path{ path };
+	temp_path += L".faststart.tmp";
+	{
+		ofstream output{ temp_path, ios::binary | ios::trunc };
+		if (not output) return false;
+		const auto ok{
+			copy_range(input, output, 0, mdat->offset)
+			and [&] {
+				output.write(reinterpret_cast<const char*>(moov_data.data()), gsl::narrow<streamsize>(moov_data.size()));
+				return static_cast<bool>(output);
+			}()
+			and copy_range(input, output, mdat->offset, moov->offset)
+			and copy_range(input, output, moov->offset + moov->size, file_size)
+		};
+		output.close();
+		if (not ok or filesystem::file_size(temp_path) != file_size) {
+			filesystem::remove(temp_path);
+			return false;
+		}
+	}
+	input.close();
+
+	// Replace the original, keeping a backup until the swap succeeds.
+	auto backup_path{ path };
+	backup_path += L".faststart.bak";
+	filesystem::remove(backup_path);
+	error_code ec;
+	filesystem::rename(path, backup_path, ec);
+	if (ec) {
+		filesystem::remove(temp_path);
+		return false;
+	}
+	filesystem::rename(temp_path, path, ec);
+	if (ec) {
+		filesystem::rename(backup_path, path, ec);
+		filesystem::remove(temp_path);
+		return false;
+	}
+	filesystem::remove(backup_path);
+	return true;
+}
+
 bool output_file(
 	const OUTPUT_INFO& oip,
 	const configure::output_configuration& configuration,
@@ -888,10 +1032,11 @@ bool output_file(
 		const auto [sink_writer, streams] { sink_writer_with_streams };
 		const auto [video_stream, audio_stream] { streams };
 
-		auto completed{ false };
+		auto finalized{ false };
 		auto deferred_finalize{ scope_exit([&] {
+			if (finalized) return;
 			try {
-				logger.info(&logger, completed ? L"Finalizing. It may take a while..." : L"Aborting...");
+				logger.info(&logger, L"Aborting...");
 				const auto hr{ sink_writer->Finalize() };
 				if (FAILED(hr)) {
 					logger.error(&logger, format(L"Finalize failed. (0x{:08X})", bit_cast<uint32_t>(hr)).data());
@@ -952,7 +1097,29 @@ bool output_file(
 			}
 		}
 
-		completed = true;
+		logger.info(&logger, L"Finalizing. It may take a while...");
+		const auto finalize_hr{ sink_writer->Finalize() };
+		finalized = true;
+		if (FAILED(finalize_hr)) {
+			logger.error(&logger, format(L"Finalize failed. (0x{:08X})", bit_cast<uint32_t>(finalize_hr)).data());
+			return false;
+		}
+
+		const auto extension{ get_lower_extension(filesystem::path{ oip.savefile }) };
+		if (extension == ".mp4" or extension == ".m4a") {
+			auto relocated{ false };
+			try {
+				relocated = relocate_moov_before_mdat(filesystem::path{ oip.savefile });
+			} catch (...) {
+				relocated = false;
+			}
+			if (relocated) {
+				logger.info(&logger, L"Moved moov before mdat for fast start.");
+			} else {
+				// The file itself is complete; it just is not fast-start.
+				logger.warn(&logger, L"Could not move moov before mdat; the file is not fast-start.");
+			}
+		}
 		return true;
 	} catch (const winrt::hresult_error& failed) {
 		try {
