@@ -11,6 +11,7 @@ module;
 #include <CppCoreCheck/Warnings.h>
 #pragma warning(pop)
 
+#define NOMINMAX
 #include <codecapi.h>
 #include <d3d11.h>
 #include <mfapi.h>
@@ -68,32 +69,6 @@ struct stream {
 	pair<com_ptr<IMFMediaType>, com_ptr<IMFMediaType>> media_types;
 };
 
-template<typename T>
-struct aligned_bytes_allocator {
-	using value_type = T;
-
-	aligned_bytes_allocator() = default;
-
-	template<typename U>
-	aligned_bytes_allocator(const aligned_bytes_allocator<U>&) {}
-
-	[[nodiscard]] value_type* allocate(size_t n) {
-		[[gsl::suppress("r.11", justification: "アホ死ね")]]
-		return static_cast<value_type*>(::operator new[](n, align_val_t{ buffer_alignment }));
-	}
-
-	void deallocate(value_type* p, size_t) noexcept {
-		[[gsl::suppress("r.11", justification: "誹謗中傷に言葉を返さず、沈黙を守ることは賢者の道である。")]]
-		::operator delete[](p, align_val_t{ buffer_alignment }, nothrow);
-	}
-
-	template<typename U>
-	bool operator==(const aligned_bytes_allocator<U>&) const noexcept {
-		return true;
-	}
-};
-
-using nv12_t = vector<std::byte, aligned_bytes_allocator<std::byte>>;
 using uint32_pair = pair<uint32_t, uint32_t>;
 using resolution_t = uint32_pair;
 using fps_t = uint32_pair;
@@ -112,30 +87,6 @@ struct sample_buffer {
 	com_ptr<IMFMediaBuffer> buffer;
 	mf_time time, duration;
 };
-
-constexpr auto convert_to_nv12(
-	byte_span yuy2,
-	size_t yuy2_stride
-) {
-	static constexpr auto take_y{ views::stride(2) };
-	static constexpr auto take_necessary_uv{ [](size_t yuy2_stride) {
-		return views::chunk(yuy2_stride)
-			| views::stride(2)
-			| views::join
-			| views::drop(1)
-			| views::stride(2);
-	} };
-
-	const auto image_size{ yuy2.size() / 2 };
-
-	nv12_t nv12;
-	nv12.reserve(image_size * 3 / 2);
-
-	nv12.append_range(yuy2 | take_y);
-	nv12.append_range(yuy2 | take_necessary_uv(yuy2_stride));
-
-	return nv12;
-}
 
 constexpr auto has_video(integral auto flag) {
 	return cmp_not_equal(flag bitand OUTPUT_INFO::FLAG_VIDEO, 0);
@@ -652,8 +603,7 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 
 	const auto w{ gsl::narrow<size_t>(oip.w) };
 	const auto h{ gsl::narrow<size_t>(oip.h) };
-	const auto expected_size{ is_nv12 ? 3uz * w * h / 2 : 2uz * w * h };
-	if (w == 0 or h == 0 or pixels.size() != expected_size or (is_nv12 and h % 2 != 0))
+	if (w == 0 or h == 0 or pixels.size() != 2uz * w * h or (is_nv12 and (w % 2 != 0 or h % 2 != 0)))
 		throw winrt::hresult_invalid_argument{ L"Frame size does not match the format" };
 
 	const auto buffer_begin_addr{ reinterpret_cast<intptr_t>(buffer_begin) };
@@ -685,8 +635,44 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 	} };
 
 	if (is_nv12) {
-		copy_plane(pixels.first(w * h), w, h, 0);
-		copy_plane(pixels.subspan(w * h), w, h / 2, h);
+		// Convert YUY2 straight into the locked NV12 planes instead of
+		// building an intermediate frame and copying it over. Indexed
+		// loops, unlike the ranges version, at least give the
+		// auto-vectorizer a canonical loop to work on.
+		const auto* const __restrict src{ reinterpret_cast<const unsigned char*>(pixels.data()) };
+
+		auto check_plane{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) {
+			if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
+				throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
+
+			const auto first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
+			const auto last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
+			const auto low{ first_row < last_row ? first_row : last_row };
+			const auto high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
+			if (low < buffer_begin_addr or high > buffer_end_addr)
+				throw winrt::hresult_out_of_bounds{ L"2D buffer is smaller than the frame" };
+
+			return reinterpret_cast<unsigned char*>(first_row);
+		} };
+
+		// Y plane: every other byte of the YUY2 frame.
+		auto* const __restrict y_plane{ check_plane(w, h, 0) };
+		for (size_t y = 0; y < h; ++y) {
+			const auto* const __restrict src_row{ src + y * 2 * w };
+			auto* const __restrict dest_row{ y_plane + gsl::narrow<ptrdiff_t>(y) * stride };
+			for (size_t x = 0; x < w; ++x)
+				dest_row[x] = src_row[2 * x];
+		}
+
+		// UV plane: the remaining bytes of the even rows, interleaved
+		// U/V, which is exactly the odd bytes in order.
+		auto* const __restrict uv_plane{ check_plane(w, h / 2, h) };
+		for (size_t y = 0; y < h / 2; ++y) {
+			const auto* const __restrict src_row{ src + 2 * y * 2 * w };
+			auto* const __restrict dest_row{ uv_plane + gsl::narrow<ptrdiff_t>(y) * stride };
+			for (size_t x = 0; x < w; ++x)
+				dest_row[x] = src_row[2 * x + 1];
+		}
 	} else {
 		copy_plane(pixels, 2 * w, h, 0);
 	}
@@ -713,12 +699,7 @@ auto write_sample(
 	auto buffer{ make_media_buffer(*stream.media_types.first, time_stamp) };
 
 	const auto yuy2{ get_input_span(oip, f) };
-	if (is_accelerated) {
-		const auto nv12{ convert_to_nv12(yuy2, 2uz * oip.w) };
-		copy_frame(oip, *buffer, nv12, true);
-	} else {
-		copy_frame(oip, *buffer, yuy2, false);
-	}
+	copy_frame(oip, *buffer, yuy2, is_accelerated);
 
 	send_sample(
 		sink_writer,
