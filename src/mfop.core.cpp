@@ -79,9 +79,7 @@ struct aligned_bytes_allocator {
 
 	[[nodiscard]] value_type* allocate(size_t n) {
 		[[gsl::suppress("r.11", justification: "アホ死ね")]]
-		auto result{ static_cast<value_type*>(::operator new[](n, align_val_t{ buffer_alignment }, nothrow)) };
-		if (result == nullptr) throw bad_alloc{};
-		return result;
+		return static_cast<value_type*>(::operator new[](n, align_val_t{ buffer_alignment }));
 	}
 
 	void deallocate(value_type* p, size_t) noexcept {
@@ -158,7 +156,7 @@ constexpr auto is_audio_extension(const filesystem::path& extension) {
 auto get_lower_extension(const filesystem::path& path) {
 	auto extension{ path.extension().wstring() };
 	ranges::transform(extension, extension.begin(), [](wchar_t c) {
-		return static_cast<wchar_t>(towlower(c));
+		return gsl::narrow<wchar_t>(towlower(c));
 	});
 	return filesystem::path{ extension };
 }
@@ -642,57 +640,39 @@ auto make_media_buffer(
 	return temp;
 }
 
-auto copy_frame(IMFMediaBuffer& buffer, byte_span pixels, int32_t width, int32_t height, bool is_nv12) {
+auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, int32_t f, byte_span pixels, bool is_nv12) {
 	auto video_2d_buffer{ com_query<IMF2DBuffer2>(&buffer) };
 
-	uint8_t* scanline{};
-	uint8_t* buffer_begin{};
+	unsigned char* scanline{};
+	unsigned char* buffer_begin{};
 	long stride{};
 	unsigned long buffer_size{};
 
 	winrt::check_hresult(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
 	auto defer{ scope_exit([&] { winrt::check_hresult(video_2d_buffer->Unlock2D()); }) };
 
-	const auto w{ gsl::narrow<size_t>(width) };
-	const auto h{ gsl::narrow<size_t>(height) };
-	const auto expected_size{ is_nv12 ? w * h * 3 / 2 : 2 * w * h };
-	if (w == 0 or h == 0 or pixels.size() != expected_size or (is_nv12 and h % 2 != 0))
+	const auto expected_size{ is_nv12 ? oip.w * oip.h * 3 / 2 : 2 * oip.w * oip.h };
+	if (oip.w == 0 or oip.h == 0 or not (pixels.size() == expected_size) or (is_nv12 and not (oip.h % 2 == 0)))
 		throw winrt::hresult_invalid_argument{ L"Frame size does not match the format" };
 
-	const auto buffer_begin_addr{ reinterpret_cast<intptr_t>(buffer_begin) };
-	const auto buffer_end_addr{ buffer_begin_addr + buffer_size };
+	const auto frame_size{ 2uz * oip.w * oip.h };
+	const auto frame_ptr{ oip.func_get_video(f, FCC('YUY2')) };
+	const auto frame_ptr_not_null{ gsl::make_strict_not_null(frame_ptr) };
+	const auto frame_safe_ptr{ start_lifetime_as_array<unsigned char>(frame_ptr_not_null, frame_size) };
+	auto const frame_image{ as_bytes(gsl::span{ frame_safe_ptr, frame_size }) };
 
-	// MFCopyImage copies one plane and knows nothing about the size of
-	// the destination buffer, so check the extent before handing over.
-	auto copy_plane{ [&](byte_span src, size_t row_bytes, size_t rows, size_t dest_row_offset) {
-		if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
-			throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
-		if (src.size() != row_bytes * rows)
-			throw winrt::hresult_invalid_argument{ L"Plane size does not match its dimensions" };
-
-		const auto first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
-		const auto last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
-		const auto low{ first_row < last_row ? first_row : last_row };
-		const auto high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
-		if (low < buffer_begin_addr or high > buffer_end_addr)
-			throw winrt::hresult_out_of_bounds{ L"2D buffer is smaller than the frame" };
-
-		winrt::check_hresult(MFCopyImage(
-			reinterpret_cast<BYTE*>(first_row),
-			stride,
-			reinterpret_cast<const BYTE*>(src.data()),
-			gsl::narrow<LONG>(row_bytes),
-			gsl::narrow<DWORD>(row_bytes),
-			gsl::narrow<DWORD>(rows)
-		));
-	} };
-
-	if (is_nv12) {
-		copy_plane(pixels.first(w * h), w, h, 0);
-		copy_plane(pixels.subspan(w * h), w, h / 2, h);
-	} else {
-		copy_plane(pixels, 2 * w, h, 0);
-	}
+	winrt::check_hresult(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
+	[[gsl::suppress("type.1", justification: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.")]]
+	winrt::check_hresult(MFCopyImage
+	(
+		scanline,
+		stride,
+		is_nv12 ? reinterpret_cast<const unsigned char*>(convert_to_nv12(frame_image, 2uz * oip.w).data()) : reinterpret_cast<const unsigned char*>(frame_image.data()),
+		stride,
+		stride,
+		is_nv12 ? oip.h * 3 / 2 : oip.h
+	));
+	winrt::check_hresult(video_2d_buffer->Unlock2D());
 
 	// MSDN's a bald-faced liar and seriously values redundancy.
 	unsigned long contiguous_length{};
@@ -718,9 +698,9 @@ auto write_sample(
 	const auto yuy2{ get_input_span(oip, f) };
 	if (is_accelerated) {
 		const auto nv12{ convert_to_nv12(yuy2, 2uz * oip.w) };
-		copy_frame(*buffer, nv12, oip.w, oip.h, true);
+		copy_frame(oip, *buffer, f, nv12, true);
 	} else {
-		copy_frame(*buffer, yuy2, oip.w, oip.h, false);
+		copy_frame(oip, *buffer, f, yuy2, false);
 	}
 
 	send_sample(
@@ -732,7 +712,7 @@ auto write_sample(
 }
 
 auto copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
-	uint8_t* buffer_begin{};
+	unsigned char* buffer_begin{};
 	unsigned long buffer_size{};
 
 	// Despite Lock2DSize, the 3rd arg set null, but MSDN says it's OK.
@@ -859,9 +839,9 @@ bool output_file(
 		};
 
 		if (video_stream.has_value())
-			logger.info(&logger, L"Video stream found; sending samples to the writer...");
+			logger.info(&logger, L"Video stream found.");
 		if (audio_stream.has_value())
-			logger.info(&logger, L"Audio stream found; sending samples to the writer...");
+			logger.info(&logger, L"Audio stream found.");
 
 		// Interleave by timestamp. Sending all video and then all audio
 		// forces the muxer to buffer one stream while waiting for the other.
@@ -877,11 +857,11 @@ bool output_file(
 				return video_time <= audio_time;
 			}() };
 
-			if (take_video) {
+			if (take_video and video_stream.has_value()) {
 				if (not write_sample(oip, *sink_writer, frame, *video_stream, configuration.is_accelerated, video_duration))
 					return false;
 				++frame;
-			} else {
+			} else if (audio_stream.has_value()) {
 				if (not write_sample(oip, *sink_writer, sample, *audio_stream, not video_stream.has_value()))
 					return false;
 				sample += oip.audio_rate;
