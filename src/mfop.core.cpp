@@ -271,7 +271,6 @@ auto make_d3d_manager(ID3D11Device& d3d11_device) {
 }
 
 auto enable_mp4_fast_start(IMFAttributes& attr) {
-	winrt::check_hresult(attr.SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_FMPEG4));
 	winrt::check_hresult(attr.SetUINT32(MF_MPEG4SINK_MOOV_BEFORE_MDAT, true));
 }
 
@@ -390,31 +389,32 @@ auto send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
 	winrt::check_hresult(sink_writer.WriteSample(data.index, sample.get()));
 }
 
+auto make_sink_writer_attributes(bool is_accelerated, bool is_mp4) {
+	com_ptr<IMFAttributes> temp{};
+	winrt::check_hresult(MFCreateAttributes(out_ptr(temp), 4));
+
+	// Throttling stays enabled: samples are interleaved by timestamp,
+	// so WriteSample blocking is the backpressure that keeps raw
+	// frames from queueing without bound when the encoder is slower
+	// than frame rendering (software encoding in particular).
+
+	if (is_mp4) [[likely]] enable_mp4_fast_start(*temp);
+
+	if (is_accelerated) {
+		auto d3d_device{ make_d3d11_device() };
+		auto d3d_manager{ make_d3d_manager(*d3d_device) };
+		winrt::check_hresult(temp->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true));
+		winrt::check_hresult(temp->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
+	}
+
+	return temp;
+}
+
 auto make_sink_writer(
 	zwstring_view output_name,
-	bool is_accelerated,
-	bool is_mp4
+	bool is_accelerated
 ) {
-	const auto sink_writer_attributes{ [&] {
-		com_ptr<IMFAttributes> temp{};
-		winrt::check_hresult(MFCreateAttributes(out_ptr(temp), 4));
-
-		// Throttling stays enabled: samples are interleaved by timestamp,
-		// so WriteSample blocking is the backpressure that keeps raw
-		// frames from queueing without bound when the encoder is slower
-		// than frame rendering (software encoding in particular).
-
-		if (is_mp4) [[likely]] enable_mp4_fast_start(*temp);
-
-		if (is_accelerated) {
-			auto d3d_device{ make_d3d11_device() };
-			auto d3d_manager{ make_d3d_manager(*d3d_device) };
-			winrt::check_hresult(temp->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true));
-			winrt::check_hresult(temp->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
-		}
-
-		return temp;
-	}() };
+	const auto sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, false) };
 
 	com_ptr<IMFSinkWriter> sink_writer{};
 	winrt::check_hresult(
@@ -425,6 +425,55 @@ auto make_sink_writer(
 			out_ptr(sink_writer)
 		)
 	);
+
+	return sink_writer;
+}
+
+// Regular MP4 (not fragmented) with moov before mdat. Going through
+// MFCreateSinkWriterFromURL with MFTranscodeContainerType_MPEG4 and
+// MF_MPEG4SINK_MOOV_BEFORE_MDAT fails in Finalize with E_ACCESSDENIED,
+// so create the MPEG-4 media sink directly and set the attribute on it.
+auto make_mp4_sink_writer(
+	zwstring_view output_name,
+	bool is_accelerated,
+	IMFMediaType* output_video_media_type,
+	IMFMediaType* output_audio_media_type
+) {
+	com_ptr<IMFByteStream> byte_stream{};
+	winrt::check_hresult(MFCreateFile(
+		MF_ACCESSMODE_WRITE,
+		MF_OPENMODE_DELETE_IF_EXIST,
+		MF_FILEFLAGS_NONE,
+		str_raw_ptr(output_name),
+		out_ptr(byte_stream)
+	));
+
+	com_ptr<IMFMediaSink> media_sink{};
+	winrt::check_hresult(MFCreateMPEG4MediaSink(
+		byte_stream.get(),
+		output_video_media_type,
+		output_audio_media_type,
+		out_ptr(media_sink)
+	));
+
+	// The attribute belongs to the media sink. Whether the sink exposes
+	// IMFAttributes is not documented, so log the outcome either way.
+	auto moov_attribute_set{ false };
+	if (auto sink_attributes{ media_sink.try_query<IMFAttributes>() }) {
+		moov_attribute_set = SUCCEEDED(sink_attributes->SetUINT32(MF_MPEG4SINK_MOOV_BEFORE_MDAT, true));
+	}
+	aviutl_logger->info(aviutl_logger, moov_attribute_set
+		? L"MF_MPEG4SINK_MOOV_BEFORE_MDAT set on the MPEG-4 media sink."
+		: L"Could not set MF_MPEG4SINK_MOOV_BEFORE_MDAT on the MPEG-4 media sink.");
+
+	const auto sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, true) };
+
+	com_ptr<IMFSinkWriter> sink_writer{};
+	winrt::check_hresult(MFCreateSinkWriterFromMediaSink(
+		media_sink.get(),
+		sink_writer_attributes.get(),
+		out_ptr(sink_writer)
+	));
 
 	return sink_writer;
 }
@@ -468,13 +517,10 @@ auto make_output_media_type(IMFMediaType& input_media_type, const winrt::guid& o
 
 uint32_t configure_output(
 	IMFSinkWriter& sink_writer,
-	IMFMediaType& input_media_type,
-	const winrt::guid& output_video_format
+	IMFMediaType& output_video_media_type
 ) {
-	const auto output_video_media_type{ make_output_media_type(input_media_type, output_video_format) };
-
 	unsigned long video_index{};
-	winrt::check_hresult(sink_writer.AddStream(output_video_media_type.get(), &video_index));
+	winrt::check_hresult(sink_writer.AddStream(&output_video_media_type, &video_index));
 
 	return video_index;
 }
@@ -494,20 +540,6 @@ auto make_output_media_type(
 	winrt::check_hresult(temp->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
 
 	return temp;
-}
-
-uint32_t configure_output(
-	IMFSinkWriter& sink_writer,
-	IMFMediaType& input_media_type,
-	integral auto output_bit_rate,
-	bool is_wma
-) {
-	const auto output_audio_media_type{ make_output_media_type(input_media_type, output_bit_rate, is_wma) };
-
-	unsigned long audio_index{};
-	winrt::check_hresult(sink_writer.AddStream(output_audio_media_type.get(), &audio_index));
-
-	return audio_index;
 }
 
 auto configure_video_input(
@@ -566,21 +598,23 @@ auto configure_stream(
 	IMFSinkWriter& sink_writer,
 	uint32_t quality,
 	IMFMediaType& input_media_type,
+	IMFMediaType& output_media_type,
 	const winrt::guid& output_video_format
 ) {
-	const uint32_t index{ configure_output(sink_writer, input_media_type, output_video_format) };
+	const uint32_t index{ configure_output(sink_writer, output_media_type) };
 	configure_video_input(sink_writer, index, quality, output_video_format, input_media_type);
 	return index;
 }
 
 auto configure_stream(
 	IMFSinkWriter& sink_writer,
-	integral auto output_bit_rate,
+	integral auto,
 	uint32_t quality,
 	IMFMediaType& input_media_type,
+	IMFMediaType& output_media_type,
 	bool is_wma
 ) {
-	const uint32_t index{ configure_output(sink_writer, input_media_type, output_bit_rate, is_wma) };
+	const uint32_t index{ configure_output(sink_writer, output_media_type) };
 	configure_audio_input(sink_writer, index, quality, is_wma, input_media_type);
 	return index;
 }
@@ -590,15 +624,17 @@ auto configure_streams(
 	uint32_t quality,
 	integral auto output_bit_rate,
 	streams& streams,
+	const optional<com_ptr<IMFMediaType>>& output_video_media_type,
+	const optional<com_ptr<IMFMediaType>>& output_audio_media_type,
 	const optional<winrt::guid>& output_video_format,
 	bool is_wma
 ) {
-	if (streams.first.has_value() and output_video_format.has_value()) {
-		streams.first->index = configure_stream(sink_writer, quality, *streams.first->media_types.first, output_video_format.value());
+	if (streams.first.has_value() and output_video_media_type.has_value() and output_video_format.has_value()) {
+		streams.first->index = configure_stream(sink_writer, quality, *streams.first->media_types.first, *output_video_media_type.value(), output_video_format.value());
 	}
 
-	if (streams.second.has_value()) {
-		streams.second->index = configure_stream(sink_writer, output_bit_rate, quality, *streams.second->media_types.first, is_wma);
+	if (streams.second.has_value() and output_audio_media_type.has_value()) {
+		streams.second->index = configure_stream(sink_writer, output_bit_rate, quality, *streams.second->media_types.first, *output_audio_media_type.value(), is_wma);
 	}
 }
 
@@ -617,9 +653,25 @@ pair<com_ptr<IMFSinkWriter>, streams> make_initialized_sink_writer(
 
 	auto streams{ make_input_media_types(oip, output_video_format, configuration.is_accelerated, is_wma) };
 
-	auto sink_writer{ make_sink_writer(oip.savefile, configuration.is_accelerated, is_mp4) };
+	optional<com_ptr<IMFMediaType>> output_video_media_type;
+	if (streams.first.has_value() and output_video_format.has_value())
+		output_video_media_type = make_output_media_type(*streams.first->media_types.first, output_video_format.value());
 
-	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_format, is_wma);
+	optional<com_ptr<IMFMediaType>> output_audio_media_type;
+	if (streams.second.has_value())
+		output_audio_media_type = make_output_media_type(*streams.second->media_types.first, configuration.audio_bit_rate, is_wma);
+
+	auto sink_writer{ is_mp4
+		? make_mp4_sink_writer(
+			oip.savefile,
+			configuration.is_accelerated,
+			output_video_media_type.has_value() ? output_video_media_type.value().get() : nullptr,
+			output_audio_media_type.has_value() ? output_audio_media_type.value().get() : nullptr
+		)
+		: make_sink_writer(oip.savefile, configuration.is_accelerated)
+	};
+
+	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, is_wma);
 
 	winrt::check_hresult(sink_writer->BeginWriting());
 
