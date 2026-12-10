@@ -39,6 +39,8 @@ module;
 #include <chrono>
 #include <ranges>
 
+#include <immintrin.h>
+
 #pragma comment(lib, "Mfplat")
 #pragma comment(lib, "Mfreadwrite")
 #pragma comment(lib, "Mfuuid")
@@ -636,9 +638,7 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 
 	if (is_nv12) {
 		// Convert YUY2 straight into the locked NV12 planes instead of
-		// building an intermediate frame and copying it over. Indexed
-		// loops, unlike the ranges version, at least give the
-		// auto-vectorizer a canonical loop to work on.
+		// building an intermediate frame and copying it over.
 		const auto* const __restrict src{ reinterpret_cast<const unsigned char*>(pixels.data()) };
 
 		auto check_plane{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) {
@@ -655,24 +655,44 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 			return reinterpret_cast<unsigned char*>(first_row);
 		} };
 
+		// Deinterleave one YUY2 row into a plane row, taking the bytes
+		// at the given offset (0 for Y, 1 for UV). The auto-vectorizer
+		// refuses the strided access (reason 1203), so shuffle
+		// explicitly: two 16-byte loads hold 16 pixels, and PSHUFB
+		// gathers the wanted bytes into the low half of each.
+		auto convert_row{ [w](const unsigned char* __restrict src_row, unsigned char* __restrict dest_row, size_t offset) {
+			const auto mask{ _mm_setr_epi8(
+				gsl::narrow<char>(offset + 0), gsl::narrow<char>(offset + 2),
+				gsl::narrow<char>(offset + 4), gsl::narrow<char>(offset + 6),
+				gsl::narrow<char>(offset + 8), gsl::narrow<char>(offset + 10),
+				gsl::narrow<char>(offset + 12), gsl::narrow<char>(offset + 14),
+				-1, -1, -1, -1, -1, -1, -1, -1
+			) };
+
+			size_t x{};
+			for (; x + 16 <= w; x += 16) {
+				const auto first{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row + 2 * x)) };
+				const auto second{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row + 2 * x + 16)) };
+				const auto packed{ _mm_unpacklo_epi64(
+					_mm_shuffle_epi8(first, mask),
+					_mm_shuffle_epi8(second, mask)
+				) };
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(dest_row + x), packed);
+			}
+			for (; x < w; ++x)
+				dest_row[x] = src_row[2 * x + offset];
+		} };
+
 		// Y plane: every other byte of the YUY2 frame.
 		auto* const __restrict y_plane{ check_plane(w, h, 0) };
-		for (size_t y = 0; y < h; ++y) {
-			const auto* const __restrict src_row{ src + y * 2 * w };
-			auto* const __restrict dest_row{ y_plane + gsl::narrow<ptrdiff_t>(y) * stride };
-			for (size_t x = 0; x < w; ++x)
-				dest_row[x] = src_row[2 * x];
-		}
+		for (size_t y = 0; y < h; ++y)
+			convert_row(src + y * 2 * w, y_plane + gsl::narrow<ptrdiff_t>(y) * stride, 0);
 
 		// UV plane: the remaining bytes of the even rows, interleaved
 		// U/V, which is exactly the odd bytes in order.
 		auto* const __restrict uv_plane{ check_plane(w, h / 2, h) };
-		for (size_t y = 0; y < h / 2; ++y) {
-			const auto* const __restrict src_row{ src + 2 * y * 2 * w };
-			auto* const __restrict dest_row{ uv_plane + gsl::narrow<ptrdiff_t>(y) * stride };
-			for (size_t x = 0; x < w; ++x)
-				dest_row[x] = src_row[2 * x + 1];
-		}
+		for (size_t y = 0; y < h / 2; ++y)
+			convert_row(src + 2 * y * 2 * w, uv_plane + gsl::narrow<ptrdiff_t>(y) * stride, 1);
 	} else {
 		copy_plane(pixels, 2 * w, h, 0);
 	}
