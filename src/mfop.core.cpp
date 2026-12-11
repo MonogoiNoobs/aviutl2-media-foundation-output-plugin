@@ -39,8 +39,6 @@ module;
 #include <chrono>
 #include <ranges>
 
-#include <immintrin.h>
-
 #pragma comment(lib, "Mfplat")
 #pragma comment(lib, "Mfreadwrite")
 #pragma comment(lib, "Mfuuid")
@@ -579,7 +577,7 @@ auto make_media_buffer(
 	IMFMediaType& input_media_type,
 	mf_time duration,
 	uint32_t minimal_length = 0,
-	uint32_t minimal_alignment = buffer_alignment
+	uint32_t minimal_alignment = MF_32_BYTE_ALIGNMENT
 ) {
 	com_ptr<IMFMediaBuffer> temp{};
 	winrt::check_hresult(MFCreateMediaBufferFromMediaType(
