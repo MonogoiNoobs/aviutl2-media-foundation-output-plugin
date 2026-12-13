@@ -62,8 +62,6 @@ namespace mfop {
 
 constexpr auto audio_bits_per_sample{ 16 };
 
-constexpr auto buffer_alignment{ 32 };
-
 struct stream {
 	uint32_t index;
 	pair<com_ptr<IMFMediaType>, com_ptr<IMFMediaType>> media_types;
