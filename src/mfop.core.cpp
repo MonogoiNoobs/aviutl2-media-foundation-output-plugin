@@ -822,26 +822,33 @@ struct mp4_box {
 };
 
 constexpr auto read_be32(const unsigned char* p) {
-	return (static_cast<uint32_t>(p[0]) << 24)
-		| (static_cast<uint32_t>(p[1]) << 16)
-		| (static_cast<uint32_t>(p[2]) << 8)
-		| static_cast<uint32_t>(p[3]);
+	const auto value{ bit_cast<uint32_t>(array{ p[0], p[1], p[2], p[3] }) };
+	if constexpr (endian::native == endian::big) {
+		return value;
+	} else {
+		return byteswap(value);
+	}
 }
 
 constexpr auto read_be64(const unsigned char* p) {
-	return (static_cast<uint64_t>(read_be32(p)) << 32) | read_be32(p + 4);
+	const auto value{ bit_cast<uint64_t>(array{ p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7] }) };
+	if constexpr (endian::native == endian::big) {
+		return value;
+	} else {
+		return byteswap(value);
+	}
 }
 
 constexpr auto write_be32(unsigned char* p, uint32_t value) {
-	p[0] = static_cast<unsigned char>(value >> 24);
-	p[1] = static_cast<unsigned char>(value >> 16);
-	p[2] = static_cast<unsigned char>(value >> 8);
-	p[3] = static_cast<unsigned char>(value);
+	const auto swapped{ endian::native == endian::big ? value : byteswap(value) };
+	const auto bytes{ bit_cast<array<unsigned char, 4>>(swapped) };
+	ranges::copy(bytes, p);
 }
 
 constexpr auto write_be64(unsigned char* p, uint64_t value) {
-	write_be32(p, static_cast<uint32_t>(value >> 32));
-	write_be32(p + 4, static_cast<uint32_t>(value));
+	const auto swapped{ endian::native == endian::big ? value : byteswap(value) };
+	const auto bytes{ bit_cast<array<unsigned char, 8>>(swapped) };
+	ranges::copy(bytes, p);
 }
 
 auto read_top_level_boxes(ifstream& input, uint64_t file_size) {
