@@ -63,7 +63,7 @@ namespace mfop {
 constexpr auto audio_bits_per_sample{ 16 };
 
 struct stream {
-	uint32_t index;
+	uint32_t index{};
 	pair<com_ptr<IMFMediaType>, com_ptr<IMFMediaType>> media_types;
 };
 
@@ -81,9 +81,9 @@ using sink_writer_with_indices_and_media_types_t = pair<com_ptr<IMFSinkWriter>, 
 using mf_time = duration<int64_t, ratio<1, 10'000'000>>;
 
 struct sample_buffer {
-	uint32_t index;
+	uint32_t index{};
 	com_ptr<IMFMediaBuffer> buffer;
-	mf_time time, duration;
+	mf_time time{}, duration{};
 };
 
 constexpr auto has_video(integral auto flag) {
@@ -816,12 +816,12 @@ auto log_configuration(const configure::output_configuration& configuration, LOG
 // produces fragmented MP4 instead of a regular fast-start MP4.
 
 struct mp4_box {
-	uint64_t offset;
-	uint64_t size;
-	array<char, 4> type;
+	uint64_t offset{};
+	uint64_t size{};
+	array<char, 4> type{};
 };
 
-constexpr auto read_be32(const unsigned char* p) {
+constexpr auto read_be32(span<const unsigned char, 4> p) {
 	const auto value{ bit_cast<uint32_t>(array{ p[0], p[1], p[2], p[3] }) };
 	if constexpr (endian::native == endian::big) {
 		return value;
@@ -830,7 +830,7 @@ constexpr auto read_be32(const unsigned char* p) {
 	}
 }
 
-constexpr auto read_be64(const unsigned char* p) {
+constexpr auto read_be64(span<const unsigned char, 8> p) {
 	const auto value{ bit_cast<uint64_t>(array{ p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7] }) };
 	if constexpr (endian::native == endian::big) {
 		return value;
@@ -839,16 +839,16 @@ constexpr auto read_be64(const unsigned char* p) {
 	}
 }
 
-constexpr auto write_be32(unsigned char* p, uint32_t value) {
+constexpr auto write_be32(span<unsigned char, 4> p, uint32_t value) {
 	const auto swapped{ endian::native == endian::big ? value : byteswap(value) };
 	const auto bytes{ bit_cast<array<unsigned char, 4>>(swapped) };
-	ranges::copy(bytes, p);
+	ranges::copy(bytes, p.begin());
 }
 
-constexpr auto write_be64(unsigned char* p, uint64_t value) {
+constexpr auto write_be64(span<unsigned char, 8> p, uint64_t value) {
 	const auto swapped{ endian::native == endian::big ? value : byteswap(value) };
 	const auto bytes{ bit_cast<array<unsigned char, 8>>(swapped) };
-	ranges::copy(bytes, p);
+	ranges::copy(bytes, p.begin());
 }
 
 auto read_top_level_boxes(ifstream& input, uint64_t file_size) {
@@ -860,12 +860,12 @@ auto read_top_level_boxes(ifstream& input, uint64_t file_size) {
 		input.read(reinterpret_cast<char*>(header.data()), 8);
 		if (not input) break;
 
-		uint64_t size{ read_be32(header.data()) };
+		uint64_t size{ read_be32(span{ header }.first<4>()) };
 		auto header_size{ 8uz };
 		if (size == 1) {
 			input.read(reinterpret_cast<char*>(header.data() + 8), 8);
 			if (not input) break;
-			size = read_be64(header.data() + 8);
+			size = read_be64(span{ header }.subspan<8, 8>());
 			header_size = 16;
 		} else if (size == 0) {
 			size = file_size - offset;
@@ -893,12 +893,12 @@ bool adjust_chunk_offsets(span<unsigned char> box, uint64_t delta) {
 
 	size_t offset{ 0 };
 	while (offset + 8 <= box.size()) {
-		const auto size32{ read_be32(box.data() + offset) };
+		const auto size32{ read_be32(box.subspan(offset).first<4>()) };
 		uint64_t size{ size32 };
 		auto header_size{ 8uz };
 		if (size32 == 1) {
 			if (offset + 16 > box.size()) return false;
-			size = read_be64(box.data() + offset + 8);
+			size = read_be64(box.subspan(offset + 8).first<8>());
 			header_size = 16;
 		} else if (size32 == 0) {
 			size = box.size() - offset;
@@ -914,16 +914,16 @@ bool adjust_chunk_offsets(span<unsigned char> box, uint64_t delta) {
 		} else if (type == array{ 's', 't', 'c', 'o' } or type == array{ 'c', 'o', '6', '4' }) {
 			const auto entry_size{ type[0] == 's' ? 4uz : 8uz };
 			if (payload.size() < 8) return false;
-			const auto entry_count{ read_be32(payload.data() + 4) };
+			const auto entry_count{ read_be32(payload.subspan(4).first<4>()) };
 			if (payload.size() < 8 + entry_count * entry_size) return false;
 			for (auto i : views::iota(0u, entry_count)) {
-				auto* entry{ payload.data() + 8 + i * entry_size };
+				const auto entry{ payload.subspan(8 + i * entry_size, entry_size) };
 				if (entry_size == 4) {
-					const auto value{ static_cast<uint64_t>(read_be32(entry)) + delta };
+					const auto value{ static_cast<uint64_t>(read_be32(entry.first<4>())) + delta };
 					if (value > numeric_limits<uint32_t>::max()) return false;
-					write_be32(entry, gsl::narrow<uint32_t>(value));
+					write_be32(entry.first<4>(), gsl::narrow<uint32_t>(value));
 				} else {
-					write_be64(entry, read_be64(entry) + delta);
+					write_be64(entry.first<8>(), read_be64(entry.first<8>()) + delta);
 				}
 			}
 		}
@@ -956,13 +956,13 @@ auto relocate_moov_before_mdat(const filesystem::path& path) {
 	const auto file_size{ filesystem::file_size(path) };
 	const auto boxes{ read_top_level_boxes(input, file_size) };
 
-	const auto find_box{ [&](array<char, 4> type) -> const mp4_box* {
+	const auto find_box{ [&](array<char, 4> type) -> optional<mp4_box> {
 		const auto it{ ranges::find(boxes, type, &mp4_box::type) };
-		return it == boxes.end() ? nullptr : &*it;
+		return it == boxes.end() ? nullopt : optional{ *it };
 	} };
-	const auto* moov{ find_box(array{ 'm', 'o', 'o', 'v' }) };
-	const auto* mdat{ find_box(array{ 'm', 'd', 'a', 't' }) };
-	if (moov == nullptr or mdat == nullptr) return false;
+	const auto moov{ find_box(array{ 'm', 'o', 'o', 'v' }) };
+	const auto mdat{ find_box(array{ 'm', 'd', 'a', 't' }) };
+	if (not moov.has_value() or not mdat.has_value()) return false;
 	if (moov->offset < mdat->offset) return true;
 
 	// Read moov and shift its chunk offsets by its own size: everything
