@@ -32,9 +32,9 @@ module;
 #define LOAD_PARAM(config, project_file, key) do { \
 	try { \
 		auto v{ project_file.get_param_string(get_param_key<key>()) }; \
-		config. ##key = v ? stoi(v) : get_default<key>(); \
+		config. ##key = v ? stoi(v) : default_configuration. ##key; \
 	} catch (...) { \
-		config. ##key = get_default<key>(); \
+		config. ##key = default_configuration. ##key; \
 	} \
 } while (0)
 
@@ -56,13 +56,6 @@ import std;
 using namespace std;
 
 namespace mfop::configure {
-enum struct audio_bit_rates {
-	kbps_96,
-	kbps_128,
-	kbps_160,
-	kbps_192
-};
-
 template<typename Key>
 consteval auto get_param_key() noexcept {
 	if (same_as<Key, video_quality>)
@@ -77,27 +70,9 @@ consteval auto get_param_key() noexcept {
 	unreachable();
 }
 
-template<typename Key>
-consteval auto get_default() noexcept {
-	if (same_as<Key, video_quality>)
-		return 70;
-	if (same_as<Key, audio_bit_rate>)
-		return to_underlying(audio_bit_rates::kbps_192);
-	if (same_as<Key, is_hevc_preferable>)
-		return FALSE;
-	if (same_as<Key, is_accelerated>)
-		return BST_UNCHECKED;
+static constexpr output_configuration default_configuration{};
 
-
-	unreachable();
-}
-
-static constinit output_configuration g_temp{
-	get_default<video_quality>(),
-	get_default<audio_bit_rate>(),
-	get_default<is_hevc_preferable>(),
-	get_default<is_accelerated>()
-};
+static constinit output_configuration g_temp{};
 
 constexpr output_configuration& load(const PROJECT_FILE& project_file) {
 	LOAD_PARAM(g_temp, project_file, video_quality);
@@ -151,10 +126,10 @@ constexpr auto on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, u
 	switch (id) {
 	case IDNO:
 		if (MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), get_default<is_hevc_preferable>());
-			SetDlgItemInt(dialog, IDC_EDIT1, get_default<video_quality>(), false);
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), get_default<audio_bit_rate>());
-			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), get_default<is_accelerated>());
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), default_configuration.is_hevc_preferable);
+			SetDlgItemInt(dialog, IDC_EDIT1, default_configuration.video_quality, false);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), default_configuration.audio_bit_rate);
+			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), default_configuration.is_accelerated);
 		}
 		break;
 	case IDOK:

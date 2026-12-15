@@ -19,6 +19,13 @@ export module mfop:configure;
 import std;
 
 namespace mfop::configure {
+enum struct audio_bit_rates {
+	kbps_96,
+	kbps_128,
+	kbps_160,
+	kbps_192
+};
+
 export {
 	constexpr void open_dialog(gsl::strict_not_null<HWND> window, gsl::strict_not_null <HINSTANCE> instance);
 
@@ -28,10 +35,10 @@ export {
 	enum struct is_accelerated: bool {};
 
 	struct output_configuration {
-		std::underlying_type<video_quality>::type video_quality;
-		std::underlying_type<audio_bit_rate>::type audio_bit_rate;
-		std::underlying_type<is_hevc_preferable>::type is_hevc_preferable;
-		std::underlying_type<is_accelerated>::type is_accelerated;
+		std::underlying_type<video_quality>::type video_quality{ 70 };
+		std::underlying_type<audio_bit_rate>::type audio_bit_rate{ std::to_underlying(audio_bit_rates::kbps_192) };
+		std::underlying_type<is_hevc_preferable>::type is_hevc_preferable{ false };
+		std::underlying_type<is_accelerated>::type is_accelerated{ false };
 	};
 
 	output_configuration constexpr& load(PROJECT_FILE const& project_file);

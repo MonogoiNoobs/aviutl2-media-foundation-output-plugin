@@ -31,8 +31,8 @@ using namespace std;
 using namespace wil;
 using namespace mfop;
 
-static LOG_HANDLE* aviutl_logger;
-static configure::output_configuration* config;
+static LOG_HANDLE* aviutl_logger{ nullptr };
+static configure::output_configuration* config{ nullptr };
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
