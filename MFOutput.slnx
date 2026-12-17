@@ -3,4 +3,5 @@
     <Platform Name="x64" />
   </Configurations>
   <Project Path="src/MFOutput.vcxproj" Id="ea1ad627-8b13-4b61-b0a5-d9b5dff68763" />
+  <Project Path="tests/MFOutputTests.vcxproj" Id="0d31339a-9893-4c6f-b5ab-2f38a58bfd7d" />
 </Solution>

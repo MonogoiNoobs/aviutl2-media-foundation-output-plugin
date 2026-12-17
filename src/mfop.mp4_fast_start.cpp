@@ -13,9 +13,7 @@ module;
 
 #include <ranges>
 
-module mfop;
-
-import :mp4_fast_start;
+module mfop:mp4_fast_start;
 
 import std;
 
