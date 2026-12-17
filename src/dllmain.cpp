@@ -2,6 +2,8 @@
  * \copyright	SPDX-License-Identifier: MIT
  * \year		2025-2026
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
+ * \file
+ * \brief Plugin entry points bridging AviUtl2 and the mfop module.
  */
 
 #pragma warning(push)
@@ -31,17 +33,32 @@ using namespace std;
 using namespace wil;
 using namespace mfop;
 
-static LOG_HANDLE* aviutl_logger;
-static configure::output_configuration* config;
+namespace {
+
+/**
+ * \brief Host logger, set by InitializeLogger before any output.
+ */
+LOG_HANDLE* aviutl_logger;
+/**
+ * \brief Shared configuration, set when a project is loaded.
+ */
+configure::output_configuration* config;
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-constexpr auto output(OUTPUT_INFO* oip) noexcept {
+/**
+ * \brief OUTPUT_PLUGIN_TABLE output callback; rejects null state and
+ * forwards to mfop::output_file.
+ */
+constexpr bool output(OUTPUT_INFO* oip) noexcept {
 	if (oip == nullptr or config == nullptr or aviutl_logger == nullptr) return false;
 	return output_file(*oip, *config, *aviutl_logger);
 }
 
-constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
+/**
+ * \brief OUTPUT_PLUGIN_TABLE configuration callback; shows the dialog.
+ */
+constexpr bool open_configuration_dialog(HWND window, HINSTANCE instance) {
 	if (window == nullptr or instance == nullptr) return false;
 	configure::open_dialog(gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
 	return true;
@@ -49,7 +66,10 @@ constexpr auto open_configuration_dialog(HWND window, HINSTANCE instance) {
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
+/**
+ * \brief OUTPUT_PLUGIN_TABLE callback loading the project settings.
+ */
+constexpr bool load_project_configuration(PROJECT_FILE* project_file) {
 	if (project_file == nullptr) return false;
 	config = &configure::load(*project_file);
 	return true;
@@ -57,11 +77,19 @@ constexpr auto load_project_configuration(PROJECT_FILE* project_file) {
 
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-constexpr auto store_project_configuration(PROJECT_FILE* project_file) {
+/**
+ * \brief OUTPUT_PLUGIN_TABLE callback storing the project settings.
+ */
+constexpr bool store_project_configuration(PROJECT_FILE* project_file) {
 	if (project_file == nullptr) return false;
 	return configure::store(*project_file);
 }
 
+}
+
+/**
+ * \brief DLL entry point; forwards to WIL and selects UTF-8 locale.
+ */
 BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
 	DLLMain(instance, reason, reserved);
 	setlocale(0, ".UTF8");
@@ -69,11 +97,18 @@ BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* res
 }
 
 extern "C" {
-	__declspec(dllexport) constexpr auto InitializeLogger(LOG_HANDLE* logger) noexcept {
+	/**
+	 * \brief Host entry point receiving the logger handle.
+	 */
+	__declspec(dllexport) constexpr void InitializeLogger(LOG_HANDLE* logger) noexcept {
 		aviutl_logger = logger;
 	}
 
-	__declspec(dllexport) constexpr auto GetOutputPluginTable() noexcept {
+	/**
+	 * \brief Host entry point returning the static output plugin table:
+	 * MP4/M4A and WMV/WMA output with project configuration.
+	 */
+	__declspec(dllexport) constexpr const OUTPUT_PLUGIN_TABLE* GetOutputPluginTable() noexcept {
 		static constexpr OUTPUT_PLUGIN_TABLE output_plugin_table{
 			OUTPUT_PLUGIN_TABLE::FLAG_VIDEO bitor OUTPUT_PLUGIN_TABLE::FLAG_AUDIO bitor OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG, //	フラグ
 			L"Media Foundation 出力",					// プラグインの名前

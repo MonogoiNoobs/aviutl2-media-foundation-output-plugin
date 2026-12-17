@@ -2,6 +2,8 @@
  * \copyright	SPDX-License-Identifier: MIT
  * \year		2025-2026
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
+ * \file
+ * \brief Implementation of the :configure partition: settings and dialog.
  */
 
 module;
@@ -29,15 +31,22 @@ module;
 #define HANDLE_DIALOG_MSG(hwnd, message, fn) \
 	case (message): return SetDlgMsgResult(dialog, message, HANDLE_##message(gsl::strict_not_null{ hwnd }, (wParam), (lParam), (fn)))
 
+/**
+ * \brief Loads one setting by key, falling back to its default when
+ * the stored value is missing or unparsable.
+ */
 #define LOAD_PARAM(config, project_file, key) do { \
 	try { \
-		auto v{ project_file.get_param_string(get_param_key<key>()) }; \
+		LPCSTR v{ project_file.get_param_string(get_param_key<key>()) }; \
 		config. ##key = v ? stoi(v) : get_default<key>(); \
 	} catch (...) { \
 		config. ##key = get_default<key>(); \
 	} \
 } while (0)
 
+/**
+ * \brief Stores one setting by key as a decimal string.
+ */
 #define STORE_PARAM(config, project_file, key) do {\
 	project_file.set_param_string( \
 		get_param_key<key>(), \
@@ -56,6 +65,13 @@ import std;
 using namespace std;
 
 namespace mfop::configure {
+
+namespace {
+
+/**
+ * \brief Audio bit rate choices; the enumerator value is the stored
+ * index and the dialog combo-box position.
+ */
 enum struct audio_bit_rates {
 	kbps_96,
 	kbps_128,
@@ -63,8 +79,11 @@ enum struct audio_bit_rates {
 	kbps_192
 };
 
+/**
+ * \brief Project-file parameter name for the setting key \p Key.
+ */
 template<typename Key>
-consteval auto get_param_key() noexcept {
+consteval const char* get_param_key() noexcept {
 	if (same_as<Key, video_quality>)
 		return "MFOutput: Video quality";
 	if (same_as<Key, audio_bit_rate>)
@@ -77,8 +96,11 @@ consteval auto get_param_key() noexcept {
 	unreachable();
 }
 
+/**
+ * \brief Default stored value for the setting key \p Key.
+ */
 template<typename Key>
-consteval auto get_default() noexcept {
+consteval int32_t get_default() noexcept {
 	if (same_as<Key, video_quality>)
 		return 70;
 	if (same_as<Key, audio_bit_rate>)
@@ -92,6 +114,10 @@ consteval auto get_default() noexcept {
 	unreachable();
 }
 
+/**
+ * \brief The shared configuration edited by the dialog and persisted
+ * to the project file.
+ */
 static constinit output_configuration g_temp{
 	get_default<video_quality>(),
 	get_default<audio_bit_rate>(),
@@ -99,6 +125,11 @@ static constinit output_configuration g_temp{
 	get_default<is_accelerated>()
 };
 
+}
+
+/**
+ * \brief Implementation of configure::load; see the :configure interface.
+ */
 constexpr output_configuration& load(const PROJECT_FILE& project_file) {
 	LOAD_PARAM(g_temp, project_file, video_quality);
 	LOAD_PARAM(g_temp, project_file, audio_bit_rate);
@@ -119,6 +150,9 @@ constexpr output_configuration& load(const PROJECT_FILE& project_file) {
 	return g_temp;
 }
 
+/**
+ * \brief Implementation of configure::store; see the :configure interface.
+ */
 constexpr bool store(const PROJECT_FILE& project_file) {
 	STORE_PARAM(g_temp, project_file, video_quality);
 	STORE_PARAM(g_temp, project_file, audio_bit_rate);
@@ -128,7 +162,13 @@ constexpr bool store(const PROJECT_FILE& project_file) {
 	return true;
 }
 
-constexpr auto on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t) noexcept {
+namespace {
+
+/**
+ * \brief Fills the dialog controls from the shared configuration.
+ * \return False, leaving focus handling to the dialog manager.
+ */
+constexpr bool on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t) noexcept {
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("H.264"));
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("HEVC"));
 
@@ -147,7 +187,14 @@ constexpr auto on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t)
 	return false;
 }
 
-constexpr auto on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept {
+/**
+ * \brief Handles OK, Cancel, and the reset button of the dialog.
+ *
+ * OK writes the controls back into the shared configuration,
+ * clamping the quality; reset restores the defaults in the
+ * controls only.
+ */
+constexpr void on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept {
 	switch (id) {
 	case IDNO:
 		if (MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
@@ -172,6 +219,9 @@ constexpr auto on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, u
 	}
 }
 
+/**
+ * \brief Dialog procedure dispatching WM_INITDIALOG and WM_COMMAND.
+ */
 constexpr intptr_t CALLBACK config_dialog_proc(
 	HWND dialog,
 	uint32_t message,
@@ -187,6 +237,12 @@ constexpr intptr_t CALLBACK config_dialog_proc(
 	}
 }
 
+}
+
+/**
+ * \brief Implementation of configure::open_dialog; see the :configure
+ * interface.
+ */
 constexpr void open_dialog(
 	gsl::strict_not_null<HWND> window,
 	gsl::strict_not_null<HINSTANCE> instance

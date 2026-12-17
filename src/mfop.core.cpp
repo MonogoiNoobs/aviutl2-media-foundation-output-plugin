@@ -2,6 +2,8 @@
  * \copyright	SPDX-License-Identifier: MIT
  * \year		2025-2026
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
+ * \file
+ * \brief Implementation of the :core partition: Media Foundation encoding.
  */
 
 module;
@@ -47,6 +49,7 @@ module;
 module mfop;
 
 import :core;
+import :mp4_fast_start;
 
 import std;
 
@@ -58,23 +61,37 @@ using namespace wil;
 
 namespace mfop {
 
-constexpr auto audio_bits_per_sample{ 16 };
+namespace {
 
+constexpr uint32_t audio_bits_per_sample{ 16 };
+
+/**
+ * \brief Video frame size in pixels.
+ */
 struct resolution {
 	uint32_t width{};
 	uint32_t height{};
 };
 
+/**
+ * \brief Frame rate as the rational rate/scale.
+ */
 struct frame_rate {
 	uint32_t rate{};
 	uint32_t scale{};
 };
 
+/**
+ * \brief One configured sink-writer stream and its input media type.
+ */
 struct stream {
 	uint32_t index{};
 	com_ptr<IMFMediaType> input_media_type;
 };
 
+/**
+ * \brief The streams an output run uses; either side may be absent.
+ */
 struct stream_set {
 	optional<stream> video;
 	optional<stream> audio;
@@ -83,86 +100,210 @@ struct stream_set {
 using writable_byte_span = gsl::span<std::byte>;
 using byte_span = gsl::span<const std::byte>;
 
-// Media Foundation timestamps and durations are in 100-nanosecond units.
+/**
+ * \brief Media Foundation time: timestamps and durations in
+ * 100-nanosecond units.
+ */
 using mf_time = duration<int64_t, ratio<1, 10'000'000>>;
 
-// One output run: a begun sink writer, its configured streams, and
-// whether Finalize has already run. Finalize stays an explicit call
-// because its failure has to be reported; abort() is the scope-guard
-// path for every other exit.
+/**
+ * \brief The output request, with OUTPUT_INFO interpreted once.
+ *
+ * Derived values are fixed at construction and the host callbacks
+ * are methods, so the rest of the encoder never touches OUTPUT_INFO
+ * directly. Values for an absent medium are zero. The info
+ * reference is only valid for the duration of the output call.
+ */
+struct output_request {
+	/**
+	 * \brief Interprets and validates the host request.
+	 * \param info Host output description; borrowed, not owned.
+	 * \throws winrt::hresult_invalid_argument When there is neither
+	 *         video nor audio, or an audio-only extension is chosen
+	 *         without audio.
+	 */
+	explicit output_request(const OUTPUT_INFO& info);
+
+	/**
+	 * \brief Fetches one YUY2 frame from the host.
+	 * \param frame Zero-based frame number.
+	 * \return 2 * width * height bytes, borrowed from the host buffer.
+	 */
+	byte_span video_frame(int32_t frame) const;
+	/**
+	 * \brief Fetches one second of interleaved PCM samples from the host.
+	 *
+	 * func_get_audio counts samples, not bytes; the span covers only
+	 * the samples actually returned and is empty at the end.
+	 * \param start First sample position to fetch.
+	 * \return Borrowed PCM bytes, possibly empty.
+	 */
+	byte_span audio_samples(int32_t start) const;
+
+	bool is_aborted() const noexcept {
+		return info.func_is_abort();
+	}
+
+	void report_video_progress(int32_t frame) const noexcept {
+		info.func_rest_time_disp(frame, frame_count);
+	}
+
+	void report_audio_progress(int32_t sample) const noexcept {
+		info.func_rest_time_disp(sample, audio_sample_count);
+	}
+
+	void set_buffer_size(int32_t video_size, int32_t audio_size) const noexcept {
+		info.func_set_buffer_size(video_size, audio_size);
+	}
+
+	const OUTPUT_INFO& info;
+	filesystem::path savefile;
+	filesystem::path extension;
+	bool has_video;
+	bool has_audio;
+	bool is_audio_extension;
+	bool is_wma;
+	bool is_mp4;
+	resolution video_resolution;
+	frame_rate video_frame_rate;
+	uint32_t audio_channels;
+	uint32_t audio_rate;
+	int32_t frame_count;
+	int32_t audio_sample_count;
+};
+
+/**
+ * \brief One output run: a begun sink writer and its configured streams.
+ *
+ * Finalize stays an explicit call because its failure has to be
+ * reported; abort() is the scope-guard path for every other exit,
+ * and the guard is released once Finalize has run.
+ */
 struct output_session {
 	com_ptr<IMFSinkWriter> sink_writer;
 	stream_set streams;
 	mf_time video_duration{};
-	bool finalized{ false };
 
-	bool write_video(const OUTPUT_INFO& oip, int32_t frame, bool is_accelerated);
-	bool write_audio(const OUTPUT_INFO& oip, int32_t sample, bool report_progress);
+	/**
+	 * \brief Encodes one video frame at its timestamp.
+	 * \return False when the host reports an abort.
+	 */
+	bool write_video(const output_request& request, int32_t frame, bool is_accelerated);
+	/**
+	 * \brief Encodes the audio starting at the given sample position.
+	 * \return False when the host reports an abort.
+	 */
+	bool write_audio(const output_request& request, int32_t sample, bool report_progress);
 	void end_video_segment();
 	void end_audio_segment();
+	/**
+	 * \brief Finalizes the sink writer and returns its HRESULT as-is.
+	 */
 	HRESULT finalize();
+	/**
+	 * \brief Best-effort Finalize for the scope-guard path; never throws.
+	 */
 	void abort(LOG_HANDLE& logger) noexcept;
 };
 
+/**
+ * \brief A filled media buffer with its stream index and timing,
+ * ready to hand to the sink writer.
+ */
 struct sample_buffer {
 	uint32_t index{};
 	com_ptr<IMFMediaBuffer> buffer;
 	mf_time time{}, duration{};
 };
 
-constexpr auto has_video(integral auto flag) {
-	return cmp_not_equal(flag bitand OUTPUT_INFO::FLAG_VIDEO, 0);
-}
-
-constexpr auto has_audio(integral auto flag) {
-	return cmp_not_equal(flag bitand OUTPUT_INFO::FLAG_AUDIO, 0);
-}
-
-constexpr auto has_any_input(integral auto flag) {
-	return has_video(flag) or has_audio(flag);
-}
-
-constexpr auto is_audio_extension(const filesystem::path& extension) {
-	return extension == ".wma" or extension == ".m4a";
-}
-
-auto get_lower_extension(const filesystem::path& path) {
-	auto extension{ path.extension().wstring() };
+/**
+ * \brief Returns the lower-cased extension of \p path, dot included,
+ * so format decisions compare against one spelling.
+ */
+filesystem::path get_lower_extension(const filesystem::path& path) {
+	wstring extension{ path.extension().wstring() };
 	ranges::transform(extension, extension.begin(), [](wchar_t c) {
 		return gsl::narrow<wchar_t>(towlower(c));
 	});
 	return filesystem::path{ extension };
 }
 
-constexpr auto get_fourcc(const winrt::guid& video_format) {
+output_request::output_request(const OUTPUT_INFO& info) :
+	info{ info },
+	savefile{ info.savefile },
+	extension{ get_lower_extension(savefile) },
+	has_video{ cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_VIDEO, 0) },
+	has_audio{ cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_AUDIO, 0) },
+	is_audio_extension{ extension == ".wma" or extension == ".m4a" },
+	is_wma{ extension == ".wmv" or extension == ".wma" },
+	is_mp4{ extension == ".mp4" or extension == ".m4a" },
+	video_resolution{
+		has_video ? gsl::narrow<uint32_t>(info.w) : 0,
+		has_video ? gsl::narrow<uint32_t>(info.h) : 0
+	},
+	video_frame_rate{
+		has_video ? gsl::narrow<uint32_t>(info.rate) : 0,
+		has_video ? gsl::narrow<uint32_t>(info.scale) : 0
+	},
+	audio_channels{ has_audio ? gsl::narrow<uint32_t>(info.audio_ch) : 0 },
+	audio_rate{ has_audio ? gsl::narrow<uint32_t>(info.audio_rate) : 0 },
+	frame_count{ info.n },
+	audio_sample_count{ info.audio_n }
+{
+	if (not has_video and not has_audio)
+		throw winrt::hresult_invalid_argument{ L"No input found" };
+
+	if (is_audio_extension and not has_audio)
+		throw winrt::hresult_invalid_argument{ L"You've just tried to output audio WITHOUT audio!" };
+}
+
+/**
+ * \brief Extracts the FourCC from a Media Foundation video format GUID.
+ */
+constexpr uint32_t get_fourcc(const winrt::guid& video_format) {
 	return video_format.Data1;
 }
 
-constexpr auto get_pcm_block_alignment(
+/**
+ * \brief Bytes per interleaved PCM sample frame.
+ */
+constexpr uint32_t get_pcm_block_alignment(
 	uint32_t audio_ch,
 	uint32_t bit = audio_bits_per_sample
 ) {
 	return (audio_ch * bit) / 8;
 }
 
+/**
+ * \brief Input pixel format: NV12 for the hardware path, YUY2 otherwise.
+ */
 constexpr winrt::guid get_suitable_input_video_format(bool is_accelerated) {
 	return is_accelerated ? MFVideoFormat_NV12 : MFVideoFormat_YUY2;
 }
 
-auto get_resolution(IMFMediaType& media_type) {
+/**
+ * \brief Reads the frame size from a video media type.
+ */
+resolution get_resolution(IMFMediaType& media_type) {
 	resolution result{};
 	winrt::check_hresult(MFGetAttributeSize(&media_type, MF_MT_FRAME_SIZE, &result.width, &result.height));
 	return result;
 }
 
-auto get_fps(IMFMediaType& media_type) {
+/**
+ * \brief Reads the frame rate from a video media type.
+ */
+frame_rate get_fps(IMFMediaType& media_type) {
 	frame_rate result{};
 	winrt::check_hresult(MFGetAttributeRatio(&media_type, MF_MT_FRAME_RATE, &result.rate, &result.scale));
 	return result;
 }
 
-auto get_average_time_per_frame(IMFMediaType& media_type) {
-	const auto fps{ get_fps(media_type) };
+/**
+ * \brief Duration of one frame at the media type frame rate.
+ */
+mf_time get_average_time_per_frame(IMFMediaType& media_type) {
+	const frame_rate fps{ get_fps(media_type) };
 
 	uint64_t result{};
 	winrt::check_hresult(MFFrameRateToAverageTimePerFrame(fps.rate, fps.scale, &result));
@@ -170,6 +311,10 @@ auto get_average_time_per_frame(IMFMediaType& media_type) {
 	return mf_time{ gsl::narrow<int64_t>(result) };
 }
 
+/**
+ * \brief Output codec for an extension: HEVC or H.264 for MP4 by
+ * preference, VC-1 for WMV, H.264 as the fallback.
+ */
 constexpr winrt::guid get_suitable_output_video_format_guid(
 	const filesystem::path& extension,
 	bool is_hevc_preferable
@@ -179,30 +324,39 @@ constexpr winrt::guid get_suitable_output_video_format_guid(
 	return MFVideoFormat_H264;
 }
 
+/**
+ * \brief Views \p size bytes at \p begin as a writable byte span.
+ *
+ * The caller guarantees the storage is alive and that large; this
+ * only starts the byte lifetimes for the span.
+ */
 writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, size_t size) {
 	using std::byte;
-	auto ptr{ start_lifetime_as_array<byte>(begin, size) };
+	byte* ptr{ start_lifetime_as_array<byte>(begin, size) };
 	return { ptr, size };
 }
 
-byte_span get_input_span(const OUTPUT_INFO& oip, int32_t frame) {
-	auto ptr{ oip.func_get_video(frame, FCC('YUY2')) };
-	const auto size{ 2uz * oip.w * oip.h };
-	const auto ptr_not_null{ gsl::make_strict_not_null(ptr) };
+byte_span output_request::video_frame(int32_t frame) const {
+	void* ptr{ info.func_get_video(frame, FCC('YUY2')) };
+	const size_t size{ 2uz * video_resolution.width * video_resolution.height };
+	const gsl::strict_not_null<void*> ptr_not_null{ gsl::make_strict_not_null(ptr) };
 	return to_byte_span(ptr_not_null, size);
 }
 
-byte_span get_input_span(const OUTPUT_INFO& oip, int32_t n, int32_t max_samples) {
+byte_span output_request::audio_samples(int32_t start) const {
 	int32_t actual_samples{};
-	auto ptr{ oip.func_get_audio(n, max_samples, &actual_samples, WAVE_FORMAT_PCM) };
+	void* ptr{ info.func_get_audio(start, info.audio_rate, &actual_samples, WAVE_FORMAT_PCM) };
 	if (actual_samples <= 0) return {};
 
-	const auto ptr_not_null{ gsl::make_strict_not_null(ptr) };
-	const auto byte_count{ gsl::narrow<size_t>(actual_samples) * get_pcm_block_alignment(oip.audio_ch) };
+	const gsl::strict_not_null<void*> ptr_not_null{ gsl::make_strict_not_null(ptr) };
+	const size_t byte_count{ gsl::narrow<size_t>(actual_samples) * get_pcm_block_alignment(audio_channels) };
 	return to_byte_span(ptr_not_null, byte_count);
 }
 
-auto make_d3d11_device() {
+/**
+ * \brief Creates the D3D11 device used by hardware transforms.
+ */
+com_ptr<ID3D11Device> make_d3d11_device() {
 	com_ptr<ID3D11Device> temp{};
 
 	static constexpr array d3d_feature_levels{
@@ -231,7 +385,10 @@ auto make_d3d11_device() {
 	return temp;
 }
 
-auto make_d3d_manager(ID3D11Device& d3d11_device, LOG_HANDLE& logger) {
+/**
+ * \brief Creates the DXGI device manager bound to \p d3d11_device.
+ */
+com_ptr<IMFDXGIDeviceManager> make_d3d_manager(ID3D11Device& d3d11_device, LOG_HANDLE& logger) {
 	logger.info(&logger, L"Preparing DirectX Video Acceleration...");
 
 	com_ptr<IMFDXGIDeviceManager> dxgi_device_manager{};
@@ -243,27 +400,42 @@ auto make_d3d_manager(ID3D11Device& d3d11_device, LOG_HANDLE& logger) {
 	return dxgi_device_manager;
 }
 
-auto set_mp4_container(IMFAttributes& attr) {
+/**
+ * \brief Selects the MPEG-4 container on sink-writer attributes.
+ */
+void set_mp4_container(IMFAttributes& attr) {
 	winrt::check_hresult(attr.SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4));
 }
 
-auto make_media_type() {
+/**
+ * \brief Creates an empty media type to fill in.
+ */
+com_ptr<IMFMediaType> make_media_type() {
 	com_ptr<IMFMediaType> media_type{};
 	winrt::check_hresult(MFCreateMediaType(out_ptr(media_type)));
 	return media_type;
 }
 
-auto enable_vc1_qvba(IMFAttributes& attributes, uint32_t quality) {
+/**
+ * \brief Enables quality-based VBR on VC-1/WMA encoder attributes.
+ * \param quality Quality value from 1 to 100.
+ */
+void enable_vc1_qvba(IMFAttributes& attributes, uint32_t quality) {
 	winrt::check_hresult(attributes.SetUINT32(MFPKEY_VBRENABLED.fmtid, true));
 	winrt::check_hresult(attributes.SetUINT32(MFPKEY_CONSTRAIN_ENUMERATED_VBRQUALITY.fmtid, true));
 	winrt::check_hresult(attributes.SetUINT32(MFPKEY_DESIRED_VBRQUALITY.fmtid, quality));
 }
 
-auto set_color_space_media_types(IMFMediaType& media_type, size_t height, LOG_HANDLE* announce_to = nullptr) {
+/**
+ * \brief Tags a video media type with the color space for its height:
+ * BT.601 below 720 lines, BT.2020 from 2160, BT.709 between.
+ * \param announce_to When set, the choice is also logged.
+ */
+void set_color_space_media_types(IMFMediaType& media_type, size_t height, LOG_HANDLE* announce_to = nullptr) {
 	winrt::check_hresult(media_type.SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
 
-	static constexpr auto is_4k{ [](size_t h) { return h >= 2160; } };
-	static constexpr auto is_sd{ [](size_t h) { return h < 720; } };
+	static constexpr auto is_4k{ [](size_t h) -> bool { return h >= 2160; } };
+	static constexpr auto is_sd{ [](size_t h) -> bool { return h < 720; } };
 
 	if (is_sd(height)) [[unlikely]] {
 		if (announce_to) announce_to->info(announce_to, L"Color space desires BT.601.");
@@ -283,8 +455,11 @@ auto set_color_space_media_types(IMFMediaType& media_type, size_t height, LOG_HA
 	}
 }
 
-auto make_input_media_type(resolution size, frame_rate fps, bool is_accelerated) {
-	auto input_video_media_type{ make_media_type() };
+/**
+ * \brief Builds the uncompressed video input media type.
+ */
+com_ptr<IMFMediaType> make_input_media_type(resolution size, frame_rate fps, bool is_accelerated) {
+	com_ptr<IMFMediaType> input_video_media_type{ make_media_type() };
 
 	const auto [width, height] { size };
 	const auto [rate, scale] { fps };
@@ -300,8 +475,14 @@ auto make_input_media_type(resolution size, frame_rate fps, bool is_accelerated)
 	return input_video_media_type;
 }
 
-auto make_input_media_type(uint32_t channel_count, uint32_t sampling_rate, bool is_asf) {
-	auto input_audio_media_type{ make_media_type() };
+/**
+ * \brief Builds the PCM audio input media type.
+ *
+ * ASF output additionally needs the block alignment and average
+ * byte rate spelled out.
+ */
+com_ptr<IMFMediaType> make_input_media_type(uint32_t channel_count, uint32_t sampling_rate, bool is_asf) {
+	com_ptr<IMFMediaType> input_audio_media_type{ make_media_type() };
 
 	winrt::check_hresult(input_audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
 	winrt::check_hresult(input_audio_media_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM));
@@ -311,7 +492,7 @@ auto make_input_media_type(uint32_t channel_count, uint32_t sampling_rate, bool 
 	winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, true));
 
 	if (is_asf) {
-		const auto block_alignment{ get_pcm_block_alignment(channel_count) };
+		const uint32_t block_alignment{ get_pcm_block_alignment(channel_count) };
 		winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, block_alignment));
 		winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, block_alignment * sampling_rate));
 		winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AVG_BITRATE, sampling_rate * audio_bits_per_sample * channel_count));
@@ -320,34 +501,41 @@ auto make_input_media_type(uint32_t channel_count, uint32_t sampling_rate, bool 
 	return input_audio_media_type;
 }
 
+/**
+ * \brief Builds the input media types for the media actually present.
+ */
 stream_set make_input_media_types(
-	const OUTPUT_INFO& oip,
+	const output_request& request,
 	optional<winrt::guid> output_video_format,
 	bool is_accelerated = false,
 	bool is_wma = false
 ) {
-	const auto is_asf{ is_wma };
+	const bool is_asf{ is_wma };
 
 	stream_set result;
-	if (has_video(oip.flag) and output_video_format.has_value()) {
+	if (request.has_video and output_video_format.has_value()) {
 		result.video = stream{ .input_media_type = make_input_media_type(
-			{ gsl::narrow<uint32_t>(oip.w), gsl::narrow<uint32_t>(oip.h) },
-			{ gsl::narrow<uint32_t>(oip.rate), gsl::narrow<uint32_t>(oip.scale) },
+			request.video_resolution,
+			request.video_frame_rate,
 			is_accelerated
 		) };
 	}
-	if (has_audio(oip.flag)) {
+	if (request.has_audio) {
 		result.audio = stream{ .input_media_type = make_input_media_type(
-			gsl::narrow<uint32_t>(oip.audio_ch),
-			gsl::narrow<uint32_t>(oip.audio_rate),
+			request.audio_channels,
+			request.audio_rate,
 			is_asf
 		) };
 	}
 	return result;
 }
 
-auto send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
-	const auto sample{ [&] {
+/**
+ * \brief Wraps a filled buffer in a sample and writes it, blocking
+ * until the sink writer accepts it.
+ */
+void send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
+	const com_ptr<IMFSample> sample{ [&] {
 		com_ptr<IMFSample> temp{};
 		winrt::check_hresult(MFCreateSample(out_ptr(temp)));
 		winrt::check_hresult(temp->AddBuffer(data.buffer.get()));
@@ -359,7 +547,11 @@ auto send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
 	winrt::check_hresult(sink_writer.WriteSample(data.index, sample.get()));
 }
 
-auto make_sink_writer_attributes(bool is_accelerated, bool is_mp4, LOG_HANDLE& logger) {
+/**
+ * \brief Builds sink-writer attributes, wiring the D3D manager when
+ * hardware acceleration is on.
+ */
+com_ptr<IMFAttributes> make_sink_writer_attributes(bool is_accelerated, bool is_mp4, LOG_HANDLE& logger) {
 	com_ptr<IMFAttributes> temp{};
 	winrt::check_hresult(MFCreateAttributes(out_ptr(temp), 4));
 
@@ -371,8 +563,8 @@ auto make_sink_writer_attributes(bool is_accelerated, bool is_mp4, LOG_HANDLE& l
 	if (is_mp4) [[likely]] set_mp4_container(*temp);
 
 	if (is_accelerated) {
-		auto d3d_device{ make_d3d11_device() };
-		auto d3d_manager{ make_d3d_manager(*d3d_device, logger) };
+		com_ptr<ID3D11Device> d3d_device{ make_d3d11_device() };
+		com_ptr<IMFDXGIDeviceManager> d3d_manager{ make_d3d_manager(*d3d_device, logger) };
 		winrt::check_hresult(temp->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true));
 		winrt::check_hresult(temp->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
 	}
@@ -380,13 +572,16 @@ auto make_sink_writer_attributes(bool is_accelerated, bool is_mp4, LOG_HANDLE& l
 	return temp;
 }
 
-auto make_sink_writer(
+/**
+ * \brief Creates the sink writer for the output file.
+ */
+com_ptr<IMFSinkWriter> make_sink_writer(
 	zwstring_view output_name,
 	bool is_accelerated,
 	bool is_mp4,
 	LOG_HANDLE& logger
 ) {
-	const auto sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, is_mp4, logger) };
+	const com_ptr<IMFAttributes> sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, is_mp4, logger) };
 
 	com_ptr<IMFSinkWriter> sink_writer{};
 	winrt::check_hresult(
@@ -401,11 +596,17 @@ auto make_sink_writer(
 	return sink_writer;
 }
 
-auto make_output_media_type(IMFMediaType& input_media_type, const winrt::guid& output_video_format, LOG_HANDLE& logger) {
+/**
+ * \brief Builds the encoded video output media type matching the input.
+ *
+ * H.264 is pinned to the High profile; the HEVC level is chosen
+ * from the picture size and pixel rate.
+ */
+com_ptr<IMFMediaType> make_output_media_type(IMFMediaType& input_media_type, const winrt::guid& output_video_format, LOG_HANDLE& logger) {
 	const auto [width, height] { get_resolution(input_media_type) };
 	const auto [rate, scale] { get_fps(input_media_type) };
 
-	const auto temp{ make_media_type() };
+	const com_ptr<IMFMediaType> temp{ make_media_type() };
 	winrt::check_hresult(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
 	winrt::check_hresult(temp->SetGUID(MF_MT_SUBTYPE, output_video_format));
 	winrt::check_hresult(MFSetAttributeSize(temp.get(), MF_MT_FRAME_SIZE, width, height));
@@ -419,9 +620,9 @@ auto make_output_media_type(IMFMediaType& input_media_type, const winrt::guid& o
 		break;
 	case FCC('HEVC'): {
 		winrt::check_hresult(temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8));
-		const auto picture_size{ static_cast<uint64_t>(width) * height };
-		const auto pixel_rate{ static_cast<long double>(picture_size) * rate / scale };
-		const auto level{
+		const uint64_t picture_size{ static_cast<uint64_t>(width) * height };
+		const long double pixel_rate{ static_cast<long double>(picture_size) * rate / scale };
+		const eAVEncH265VLevel level{
 			picture_size > 35'651'584 or pixel_rate > 1'069'547'520.0L ? eAVEncH265VLevel6_2 :
 			picture_size > 8'912'896 or pixel_rate > 267'386'880.0L ? eAVEncH265VLevel6_1 :
 			eAVEncH265VLevel5_1
@@ -438,6 +639,10 @@ auto make_output_media_type(IMFMediaType& input_media_type, const winrt::guid& o
 	return temp;
 }
 
+/**
+ * \brief Adds an output stream to the sink writer.
+ * \return The stream index assigned by the sink writer.
+ */
 uint32_t configure_output(
 	IMFSinkWriter& sink_writer,
 	IMFMediaType& output_video_media_type
@@ -448,12 +653,16 @@ uint32_t configure_output(
 	return video_index;
 }
 
-auto make_output_media_type(
+/**
+ * \brief Builds the encoded audio output media type: WMA for ASF,
+ * AAC otherwise. \p output_bit_rate indexes the kbps choices.
+ */
+com_ptr<IMFMediaType> make_output_media_type(
 	IMFMediaType& input_media_type,
-	integral auto output_bit_rate,
+	int32_t output_bit_rate,
 	bool is_wma
 ) {
-	const auto temp{ make_media_type() };
+	const com_ptr<IMFMediaType> temp{ make_media_type() };
 
 	winrt::check_hresult(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
 	winrt::check_hresult(temp->SetGUID(MF_MT_SUBTYPE, is_wma ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
@@ -465,7 +674,11 @@ auto make_output_media_type(
 	return temp;
 }
 
-auto configure_video_input(
+/**
+ * \brief Sets the video input media type and encoder attributes:
+ * quality-based rate control, CABAC for H.264, QVBA for VC-1.
+ */
+uint32_t configure_video_input(
 	IMFSinkWriter& sink_writer,
 	uint32_t index,
 	uint32_t quality,
@@ -498,7 +711,10 @@ auto configure_video_input(
 	return index;
 }
 
-auto configure_audio_input(
+/**
+ * \brief Sets the audio input media type, with QVBA attributes for WMA.
+ */
+uint32_t configure_audio_input(
 	IMFSinkWriter& sink_writer,
 	uint32_t index,
 	uint32_t quality,
@@ -517,7 +733,11 @@ auto configure_audio_input(
 	return index;
 }
 
-auto configure_stream(
+/**
+ * \brief Adds and configures the video stream.
+ * \return The stream index assigned by the sink writer.
+ */
+uint32_t configure_stream(
 	IMFSinkWriter& sink_writer,
 	uint32_t quality,
 	IMFMediaType& input_media_type,
@@ -529,9 +749,13 @@ auto configure_stream(
 	return index;
 }
 
-auto configure_stream(
+/**
+ * \brief Adds and configures the audio stream.
+ * \return The stream index assigned by the sink writer.
+ */
+uint32_t configure_stream(
 	IMFSinkWriter& sink_writer,
-	integral auto,
+	int32_t,
 	uint32_t quality,
 	IMFMediaType& input_media_type,
 	IMFMediaType& output_media_type,
@@ -542,10 +766,14 @@ auto configure_stream(
 	return index;
 }
 
-auto configure_streams(
+/**
+ * \brief Configures whichever of the video and audio streams exist,
+ * recording their indexes in \p streams.
+ */
+void configure_streams(
 	IMFSinkWriter& sink_writer,
 	uint32_t quality,
-	integral auto output_bit_rate,
+	int32_t output_bit_rate,
 	stream_set& streams,
 	const optional<com_ptr<IMFMediaType>>& output_video_media_type,
 	const optional<com_ptr<IMFMediaType>>& output_audio_media_type,
@@ -561,21 +789,21 @@ auto configure_streams(
 	}
 }
 
+/**
+ * \brief Creates the sink writer, configures its streams, and begins
+ * writing, returning the ready session.
+ */
 output_session make_initialized_sink_writer(
-	const OUTPUT_INFO& oip,
+	const output_request& request,
 	const configure::output_configuration& configuration,
 	LOG_HANDLE& logger
 ) {
 	optional<winrt::guid> output_video_format;
 
-	const auto extension{ get_lower_extension(filesystem::path{ oip.savefile }) };
-	const auto is_wma{ extension == ".wmv" or extension == ".wma" };
-	const auto is_mp4{ extension == ".mp4" or extension == ".m4a" };
+	if (request.has_video and not request.is_audio_extension)
+		output_video_format = get_suitable_output_video_format_guid(request.extension, configuration.is_hevc_preferable);
 
-	if (has_video(oip.flag) and not is_audio_extension(extension))
-		output_video_format = get_suitable_output_video_format_guid(extension, configuration.is_hevc_preferable);
-
-	auto streams{ make_input_media_types(oip, output_video_format, configuration.is_accelerated, is_wma) };
+	stream_set streams{ make_input_media_types(request, output_video_format, configuration.is_accelerated, request.is_wma) };
 
 	optional<com_ptr<IMFMediaType>> output_video_media_type;
 	if (streams.video.has_value() and output_video_format.has_value())
@@ -583,18 +811,21 @@ output_session make_initialized_sink_writer(
 
 	optional<com_ptr<IMFMediaType>> output_audio_media_type;
 	if (streams.audio.has_value())
-		output_audio_media_type = make_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, is_wma);
+		output_audio_media_type = make_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_wma);
 
-	auto sink_writer{ make_sink_writer(oip.savefile, configuration.is_accelerated, is_mp4, logger) };
+	com_ptr<IMFSinkWriter> sink_writer{ make_sink_writer(request.savefile.c_str(), configuration.is_accelerated, request.is_mp4, logger) };
 
-	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, is_wma);
+	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_wma);
 
 	winrt::check_hresult(sink_writer->BeginWriting());
 
 	return { .sink_writer = move(sink_writer), .streams = move(streams) };
 }
 
-auto make_media_buffer(
+/**
+ * \brief Allocates a media buffer sized from the input media type.
+ */
+com_ptr<IMFMediaBuffer> make_media_buffer(
 	IMFMediaType& input_media_type,
 	mf_time duration,
 	uint32_t minimal_length = 0,
@@ -611,8 +842,19 @@ auto make_media_buffer(
 	return temp;
 }
 
-auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels, bool is_nv12) {
-	auto video_2d_buffer{ com_query<IMF2DBuffer2>(&buffer) };
+/**
+ * \brief Copies one YUY2 frame into the locked 2D buffer.
+ *
+ * For NV12 the frame is deinterleaved straight into the Y and UV
+ * planes with SIMD shuffles; otherwise MFCopyImage copies the
+ * packed plane. Every plane extent is checked against the locked
+ * buffer before writing.
+ * \throws winrt::hresult_invalid_argument On a size mismatch.
+ * \throws winrt::hresult_out_of_bounds When a plane would leave
+ *         the locked buffer.
+ */
+void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span pixels, bool is_nv12) {
+	com_ptr<IMF2DBuffer2> video_2d_buffer{ com_query<IMF2DBuffer2>(&buffer) };
 
 	unsigned char* scanline{};
 	unsigned char* buffer_begin{};
@@ -622,29 +864,32 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 	winrt::check_hresult(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
 	auto defer{ scope_exit([&] { winrt::check_hresult(video_2d_buffer->Unlock2D()); }) };
 
-	const auto w{ gsl::narrow<size_t>(oip.w) };
-	const auto h{ gsl::narrow<size_t>(oip.h) };
+	const size_t w{ gsl::narrow<size_t>(request.video_resolution.width) };
+	const size_t h{ gsl::narrow<size_t>(request.video_resolution.height) };
 	if (w == 0 or h == 0 or pixels.size() != 2uz * w * h or (is_nv12 and (w % 2 != 0 or h % 2 != 0)))
 		throw winrt::hresult_invalid_argument{ L"Frame size does not match the format" };
 
-	const auto buffer_begin_addr{ reinterpret_cast<intptr_t>(buffer_begin) };
-	const auto buffer_end_addr{ buffer_begin_addr + buffer_size };
+	[[gsl::suppress("type.1", justification: "Buffer extent is checked by address arithmetic on the locked 2D buffer")]]
+	const intptr_t buffer_begin_addr{ reinterpret_cast<intptr_t>(buffer_begin) };
+	const intptr_t buffer_end_addr{ buffer_begin_addr + buffer_size };
 
 	// MFCopyImage copies one plane and knows nothing about the size of
 	// the destination buffer, so check the extent before handing over.
-	auto copy_plane{ [&](byte_span src, size_t row_bytes, size_t rows, size_t dest_row_offset) {
+	auto copy_plane{ [&](byte_span src, size_t row_bytes, size_t rows, size_t dest_row_offset) -> void {
 		if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
 			throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
 		if (src.size() != row_bytes * rows)
 			throw winrt::hresult_invalid_argument{ L"Plane size does not match its dimensions" };
 
-		const auto first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
-		const auto last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
-		const auto low{ first_row < last_row ? first_row : last_row };
-		const auto high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
+		[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before MFCopyImage or direct writes")]]
+		const intptr_t first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
+		const intptr_t last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
+		const intptr_t low{ first_row < last_row ? first_row : last_row };
+		const intptr_t high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
 		if (low < buffer_begin_addr or high > buffer_end_addr)
 			throw winrt::hresult_out_of_bounds{ L"2D buffer is smaller than the frame" };
 
+		[[gsl::suppress("type.1", justification: "MFCopyImage takes raw byte pointers; the extent was checked above")]]
 		winrt::check_hresult(MFCopyImage(
 			reinterpret_cast<unsigned char*>(first_row),
 			stride,
@@ -658,19 +903,22 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 	if (is_nv12) {
 		// Convert YUY2 straight into the locked NV12 planes instead of
 		// building an intermediate frame and copying it over.
-		const auto* const __restrict src{ reinterpret_cast<const unsigned char*>(pixels.data()) };
+		[[gsl::suppress("type.1", justification: "YUY2 pixels are accessed as bytes for deinterleaving")]]
+		const unsigned char* const __restrict src{ reinterpret_cast<const unsigned char*>(pixels.data()) };
 
-		auto check_plane{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) {
+		auto check_plane{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) -> unsigned char* {
 			if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
 				throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
 
-			const auto first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
-			const auto last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
-			const auto low{ first_row < last_row ? first_row : last_row };
-			const auto high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
+			[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before MFCopyImage or direct writes")]]
+		const intptr_t first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
+			const intptr_t last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
+			const intptr_t low{ first_row < last_row ? first_row : last_row };
+			const intptr_t high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
 			if (low < buffer_begin_addr or high > buffer_end_addr)
 				throw winrt::hresult_out_of_bounds{ L"2D buffer is smaller than the frame" };
 
+			[[gsl::suppress("type.1", justification: "Converting the checked plane address back to a byte pointer")]]
 			return reinterpret_cast<unsigned char*>(first_row);
 		} };
 
@@ -679,8 +927,8 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 		// refuses the strided access (reason 1203), so shuffle
 		// explicitly: two 16-byte loads hold 16 pixels, and PSHUFB
 		// gathers the wanted bytes into the low half of each.
-		auto convert_row{ [w](const unsigned char* __restrict src_row, unsigned char* __restrict dest_row, size_t offset) {
-			const auto mask{ _mm_setr_epi8(
+		auto convert_row{ [w](gsl::strict_not_null<const unsigned char* __restrict> src_row, gsl::strict_not_null<unsigned char* __restrict> dest_row, size_t offset) -> void {
+			const __m128i mask{ _mm_setr_epi8(
 				gsl::narrow<char>(offset + 0), gsl::narrow<char>(offset + 2),
 				gsl::narrow<char>(offset + 4), gsl::narrow<char>(offset + 6),
 				gsl::narrow<char>(offset + 8), gsl::narrow<char>(offset + 10),
@@ -690,28 +938,42 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 
 			size_t x{};
 			for (; x + 16 <= w; x += 16) {
-				const auto first{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row + 2 * x)) };
-				const auto second{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row + 2 * x + 16)) };
-				const auto packed{ _mm_unpacklo_epi64(
+				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width"), gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
+				const __m128i first{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x)) };
+				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width"), gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
+				const __m128i second{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x + 16)) };
+				const __m128i packed{ _mm_unpacklo_epi64(
 					_mm_shuffle_epi8(first, mask),
 					_mm_shuffle_epi8(second, mask)
 				) };
-				_mm_storeu_si128(reinterpret_cast<__m128i*>(dest_row + x), packed);
+				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width"), gsl::suppress("type.1", justification: "SIMD store reinterprets the destination row as a vector")]]
+				_mm_storeu_si128(reinterpret_cast<__m128i*>(dest_row.get() + x), packed);
 			}
 			for (; x < w; ++x)
-				dest_row[x] = src_row[2 * x + offset];
+				[[gsl::suppress("bounds.1", justification: "Scalar tail of the deinterleave, bounded by the width")]]
+				dest_row.get()[x] = src_row.get()[2 * x + offset];
 		} };
 
 		// Y plane: every other byte of the YUY2 frame.
-		auto* const __restrict y_plane{ check_plane(w, h, 0) };
+		unsigned char* const __restrict y_plane{ check_plane(w, h, 0) };
 		for (size_t y = 0; y < h; ++y)
-			convert_row(src + y * 2 * w, y_plane + gsl::narrow<ptrdiff_t>(y) * stride, 0);
+			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
+			convert_row(
+				gsl::strict_not_null<const unsigned char* __restrict>{ src + y * 2 * w },
+				gsl::strict_not_null<unsigned char* __restrict>{ y_plane + gsl::narrow<ptrdiff_t>(y) * stride },
+				0
+			);
 
 		// UV plane: the remaining bytes of the even rows, interleaved
 		// U/V, which is exactly the odd bytes in order.
-		auto* const __restrict uv_plane{ check_plane(w, h / 2, h) };
+		unsigned char* const __restrict uv_plane{ check_plane(w, h / 2, h) };
 		for (size_t y = 0; y < h / 2; ++y)
-			convert_row(src + 2 * y * 2 * w, uv_plane + gsl::narrow<ptrdiff_t>(y) * stride, 1);
+			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
+			convert_row(
+				gsl::strict_not_null<const unsigned char* __restrict>{ src + 2 * y * 2 * w },
+				gsl::strict_not_null<unsigned char* __restrict>{ uv_plane + gsl::narrow<ptrdiff_t>(y) * stride },
+				1
+			);
 	} else {
 		copy_plane(pixels, 2 * w, h, 0);
 	}
@@ -723,22 +985,26 @@ auto copy_frame(const OUTPUT_INFO& oip, IMFMediaBuffer& buffer, byte_span pixels
 	winrt::check_hresult(buffer.SetCurrentLength(contiguous_length));
 }
 
-auto write_sample(
-	const OUTPUT_INFO& oip,
+/**
+ * \brief Fetches, converts, and writes the video frame \p f.
+ * \return False when the host reports an abort.
+ */
+bool write_sample(
+	const output_request& request,
 	IMFSinkWriter& sink_writer,
 	int32_t f,
 	const stream& stream,
 	bool is_accelerated,
 	mf_time time_stamp
 ) {
-	if (oip.func_is_abort()) return false;
+	if (request.is_aborted()) return false;
 
-	oip.func_rest_time_disp(f, oip.n);
+	request.report_video_progress(f);
 
-	auto buffer{ make_media_buffer(*stream.input_media_type, time_stamp) };
+	com_ptr<IMFMediaBuffer> buffer{ make_media_buffer(*stream.input_media_type, time_stamp) };
 
-	const auto yuy2{ get_input_span(oip, f) };
-	copy_frame(oip, *buffer, yuy2, is_accelerated);
+	const byte_span yuy2{ request.video_frame(f) };
+	copy_frame(request, *buffer, yuy2, is_accelerated);
 
 	send_sample(
 		sink_writer,
@@ -748,7 +1014,10 @@ auto write_sample(
 	return true;
 }
 
-auto copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
+/**
+ * \brief Copies PCM bytes into the locked media buffer.
+ */
+void copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 	unsigned char* buffer_begin{};
 	unsigned long buffer_size{};
 
@@ -759,37 +1028,38 @@ auto copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 	if (buffer_size < pcm.size())
 		throw winrt::hresult_out_of_bounds{ L"Audio buffer is smaller than the sample" };
 
-	const auto buffer_begin_not_null{ gsl::make_strict_not_null(buffer_begin) };
-	const auto dest{ to_byte_span(buffer_begin_not_null, buffer_size) };
+	const gsl::strict_not_null<unsigned char*> buffer_begin_not_null{ gsl::make_strict_not_null(buffer_begin) };
+	const writable_byte_span dest{ to_byte_span(buffer_begin_not_null, buffer_size) };
 
 	ranges::copy(pcm, dest.begin());
 
 	winrt::check_hresult(buffer.SetCurrentLength(gsl::narrow<unsigned long>(pcm.size())));
 }
 
-auto write_sample(
-	const OUTPUT_INFO& oip,
+/**
+ * \brief Fetches and writes one second of audio from sample \p n.
+ * \return False when the host reports an abort, or when no
+ *         samples remain.
+ */
+bool write_sample(
+	const output_request& request,
 	IMFSinkWriter& sink_writer,
 	int32_t n,
 	const stream& stream,
 	bool report_progress
 ) {
-	if (oip.func_is_abort()) return false;
+	if (request.is_aborted()) return false;
 
-	if (report_progress) oip.func_rest_time_disp(n, oip.audio_n);
+	if (report_progress) request.report_audio_progress(n);
 
-	// One second of samples per request. func_get_audio counts samples,
-	// not bytes.
-	const auto max_samples{ oip.audio_rate };
-
-	const auto audio_data{ get_input_span(oip, n, max_samples) };
+	const byte_span audio_data{ request.audio_samples(n) };
 	if (audio_data.empty()) return true;
 
-	const auto actual_samples{ audio_data.size() / get_pcm_block_alignment(oip.audio_ch) };
-	const mf_time sample_duration{ 10'000'000LL * gsl::narrow<int64_t>(actual_samples) / oip.audio_rate };
-	const mf_time sample_time{ 10'000'000LL * n / oip.audio_rate };
+	const size_t actual_samples{ audio_data.size() / get_pcm_block_alignment(request.audio_channels) };
+	const mf_time sample_duration{ 10'000'000LL * gsl::narrow<int64_t>(actual_samples) / request.audio_rate };
+	const mf_time sample_time{ 10'000'000LL * n / request.audio_rate };
 
-	auto buffer{ make_media_buffer(
+	com_ptr<IMFMediaBuffer> buffer{ make_media_buffer(
 		*stream.input_media_type,
 		sample_duration,
 		gsl::narrow<uint32_t>(audio_data.size())
@@ -805,12 +1075,12 @@ auto write_sample(
 	return true;
 }
 
-bool output_session::write_video(const OUTPUT_INFO& oip, int32_t frame, bool is_accelerated) {
-	return write_sample(oip, *sink_writer, frame, *streams.video, is_accelerated, video_duration);
+bool output_session::write_video(const output_request& request, int32_t frame, bool is_accelerated) {
+	return write_sample(request, *sink_writer, frame, *streams.video, is_accelerated, video_duration);
 }
 
-bool output_session::write_audio(const OUTPUT_INFO& oip, int32_t sample, bool report_progress) {
-	return write_sample(oip, *sink_writer, sample, *streams.audio, report_progress);
+bool output_session::write_audio(const output_request& request, int32_t sample, bool report_progress) {
+	return write_sample(request, *sink_writer, sample, *streams.audio, report_progress);
 }
 
 void output_session::end_video_segment() {
@@ -822,16 +1092,13 @@ void output_session::end_audio_segment() {
 }
 
 HRESULT output_session::finalize() {
-	const auto hr{ sink_writer->Finalize() };
-	finalized = true;
-	return hr;
+	return sink_writer->Finalize();
 }
 
 void output_session::abort(LOG_HANDLE& logger) noexcept {
-	if (finalized) return;
 	try {
 		logger.info(&logger, L"Aborting...");
-		const auto hr{ sink_writer->Finalize() };
+		const HRESULT hr{ sink_writer->Finalize() };
 		if (FAILED(hr)) {
 			logger.error(&logger, format(L"Finalize failed. (0x{:08X})", bit_cast<uint32_t>(hr)).data());
 		}
@@ -841,22 +1108,18 @@ void output_session::abort(LOG_HANDLE& logger) noexcept {
 }
 
 [[nodiscard("MFShutdown() couldn't be called.")]]
+/**
+ * \brief Starts Media Foundation; the returned guard calls MFShutdown.
+ */
 inline auto MFStartup(unsigned long flags = MFSTARTUP_FULL) {
 	winrt::check_hresult(::MFStartup(MF_VERSION, flags));
 	return unique_call<decltype(&::MFShutdown), ::MFShutdown>{};
 }
 
-auto check_info(const OUTPUT_INFO& oip) {
-	if (not has_any_input(oip.flag))
-		throw winrt::hresult_invalid_argument{ L"No input found" };
-
-	const auto extension{ get_lower_extension(filesystem::path{ oip.savefile }) };
-
-	if (is_audio_extension(extension) and not has_audio(oip.flag))
-		throw winrt::hresult_invalid_argument{ L"You've just tried to output audio WITHOUT audio!" };
-}
-
-auto log_configuration(const configure::output_configuration& configuration, LOG_HANDLE& logger) {
+/**
+ * \brief Logs the effective encoder settings for the run.
+ */
+void log_configuration(const configure::output_configuration& configuration, LOG_HANDLE& logger) {
 	logger.info(&logger, format(
 		L"MP4 video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
 		configuration.is_hevc_preferable ? L"HEVC" : L"H.264",
@@ -866,213 +1129,11 @@ auto log_configuration(const configure::output_configuration& configuration, LOG
 	).data());
 }
 
-
-// Fast start by post-processing: move the moov box before mdat and
-// shift the chunk offsets (stco/co64) by the size of moov. The sink
-// writer cannot do this itself: MF_MPEG4SINK_MOOV_BEFORE_MDAT fails in
-// Finalize with E_ACCESSDENIED, and MFTranscodeContainerType_FMPEG4
-// produces fragmented MP4 instead of a regular fast-start MP4.
-
-struct mp4_box {
-	uint64_t offset{};
-	uint64_t size{};
-	array<char, 4> type{};
-};
-
-constexpr auto read_be32(span<const unsigned char, 4> p) {
-	const auto value{ bit_cast<uint32_t>(array{ p[0], p[1], p[2], p[3] }) };
-	if constexpr (endian::native == endian::big) {
-		return value;
-	} else {
-		return byteswap(value);
-	}
 }
 
-constexpr auto read_be64(span<const unsigned char, 8> p) {
-	const auto value{ bit_cast<uint64_t>(array{ p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7] }) };
-	if constexpr (endian::native == endian::big) {
-		return value;
-	} else {
-		return byteswap(value);
-	}
-}
-
-constexpr auto write_be32(span<unsigned char, 4> p, uint32_t value) {
-	const auto swapped{ endian::native == endian::big ? value : byteswap(value) };
-	const auto bytes{ bit_cast<array<unsigned char, 4>>(swapped) };
-	ranges::copy(bytes, p.begin());
-}
-
-constexpr auto write_be64(span<unsigned char, 8> p, uint64_t value) {
-	const auto swapped{ endian::native == endian::big ? value : byteswap(value) };
-	const auto bytes{ bit_cast<array<unsigned char, 8>>(swapped) };
-	ranges::copy(bytes, p.begin());
-}
-
-auto read_top_level_boxes(ifstream& input, uint64_t file_size) {
-	vector<mp4_box> boxes;
-	uint64_t offset{ 0 };
-	while (offset + 8 <= file_size) {
-		array<unsigned char, 16> header{};
-		input.seekg(gsl::narrow<streamoff>(offset));
-		input.read(reinterpret_cast<char*>(header.data()), 8);
-		if (not input) break;
-
-		uint64_t size{ read_be32(span{ header }.first<4>()) };
-		auto header_size{ 8uz };
-		if (size == 1) {
-			input.read(reinterpret_cast<char*>(header.data() + 8), 8);
-			if (not input) break;
-			size = read_be64(span{ header }.subspan<8, 8>());
-			header_size = 16;
-		} else if (size == 0) {
-			size = file_size - offset;
-		}
-		if (size < header_size or offset + size > file_size) break;
-
-		mp4_box box{ offset, size, {} };
-		ranges::copy_n(header.begin() + 4, 4, box.type.begin());
-		boxes.push_back(box);
-		offset += size;
-	}
-	return boxes;
-}
-
-// Add delta to every stco/co64 entry in the moov box held in memory.
-// Returns false if a 32-bit offset would overflow.
-bool adjust_chunk_offsets(span<unsigned char> box, uint64_t delta) {
-	static constexpr array container_types{
-		array{ 'm', 'o', 'o', 'v' },
-		array{ 't', 'r', 'a', 'k' },
-		array{ 'm', 'd', 'i', 'a' },
-		array{ 'm', 'i', 'n', 'f' },
-		array{ 's', 't', 'b', 'l' }
-	};
-
-	size_t offset{ 0 };
-	while (offset + 8 <= box.size()) {
-		const auto size32{ read_be32(box.subspan(offset).first<4>()) };
-		uint64_t size{ size32 };
-		auto header_size{ 8uz };
-		if (size32 == 1) {
-			if (offset + 16 > box.size()) return false;
-			size = read_be64(box.subspan(offset + 8).first<8>());
-			header_size = 16;
-		} else if (size32 == 0) {
-			size = box.size() - offset;
-		}
-		if (size < header_size or offset + size > box.size()) return false;
-
-		array<char, 4> type{};
-		ranges::copy_n(box.begin() + offset + 4, 4, type.begin());
-		auto payload{ box.subspan(offset + header_size, gsl::narrow<size_t>(size) - header_size) };
-
-		if (ranges::contains(container_types, type)) {
-			if (not adjust_chunk_offsets(payload, delta)) return false;
-		} else if (type == array{ 's', 't', 'c', 'o' } or type == array{ 'c', 'o', '6', '4' }) {
-			const auto entry_size{ type[0] == 's' ? 4uz : 8uz };
-			if (payload.size() < 8) return false;
-			const auto entry_count{ read_be32(payload.subspan(4).first<4>()) };
-			if (payload.size() < 8 + entry_count * entry_size) return false;
-			for (auto i : views::iota(0u, entry_count)) {
-				const auto entry{ payload.subspan(8 + i * entry_size, entry_size) };
-				if (entry_size == 4) {
-					const auto value{ static_cast<uint64_t>(read_be32(entry.first<4>())) + delta };
-					if (value > numeric_limits<uint32_t>::max()) return false;
-					write_be32(entry.first<4>(), gsl::narrow<uint32_t>(value));
-				} else {
-					write_be64(entry.first<8>(), read_be64(entry.first<8>()) + delta);
-				}
-			}
-		}
-		offset += gsl::narrow<size_t>(size);
-	}
-	return offset == box.size();
-}
-
-auto copy_range(ifstream& input, ofstream& output, uint64_t begin, uint64_t end) {
-	vector<char> buffer(1024 * 1024);
-	input.seekg(gsl::narrow<streamoff>(begin));
-	auto remaining{ end - begin };
-	while (remaining > 0) {
-		const auto chunk{ remaining < buffer.size() ? remaining : static_cast<uint64_t>(buffer.size()) };
-		input.read(buffer.data(), gsl::narrow<streamsize>(chunk));
-		if (input.gcount() != gsl::narrow<streamsize>(chunk)) return false;
-		output.write(buffer.data(), gsl::narrow<streamsize>(chunk));
-		if (not output) return false;
-		remaining -= chunk;
-	}
-	return true;
-}
-
-// Returns true when the file is fast-start afterwards (or already was).
-// On failure the original file is left untouched.
-auto relocate_moov_before_mdat(const filesystem::path& path) {
-	ifstream input{ path, ios::binary };
-	if (not input) return false;
-
-	const auto file_size{ filesystem::file_size(path) };
-	const auto boxes{ read_top_level_boxes(input, file_size) };
-
-	const auto find_box{ [&](array<char, 4> type) -> optional<mp4_box> {
-		const auto it{ ranges::find(boxes, type, &mp4_box::type) };
-		return it == boxes.end() ? nullopt : optional{ *it };
-	} };
-	const auto moov{ find_box(array{ 'm', 'o', 'o', 'v' }) };
-	const auto mdat{ find_box(array{ 'm', 'd', 'a', 't' }) };
-	if (not moov.has_value() or not mdat.has_value()) return false;
-	if (moov->offset < mdat->offset) return true;
-
-	// Read moov and shift its chunk offsets by its own size: everything
-	// from mdat onwards moves that far when moov is inserted before it.
-	vector<unsigned char> moov_data(gsl::narrow<size_t>(moov->size));
-	input.seekg(gsl::narrow<streamoff>(moov->offset));
-	input.read(reinterpret_cast<char*>(moov_data.data()), gsl::narrow<streamsize>(moov_data.size()));
-	if (not input) return false;
-	if (not adjust_chunk_offsets(moov_data, moov->size)) return false;
-
-	auto temp_path{ path };
-	temp_path += L".faststart.tmp";
-	{
-		ofstream output{ temp_path, ios::binary | ios::trunc };
-		if (not output) return false;
-		const auto ok{
-			copy_range(input, output, 0, mdat->offset)
-			and [&] {
-				output.write(reinterpret_cast<const char*>(moov_data.data()), gsl::narrow<streamsize>(moov_data.size()));
-				return static_cast<bool>(output);
-			}()
-			and copy_range(input, output, mdat->offset, moov->offset)
-			and copy_range(input, output, moov->offset + moov->size, file_size)
-		};
-		output.close();
-		if (not ok or filesystem::file_size(temp_path) != file_size) {
-			filesystem::remove(temp_path);
-			return false;
-		}
-	}
-	input.close();
-
-	// Replace the original, keeping a backup until the swap succeeds.
-	auto backup_path{ path };
-	backup_path += L".faststart.bak";
-	filesystem::remove(backup_path);
-	error_code ec;
-	filesystem::rename(path, backup_path, ec);
-	if (ec) {
-		filesystem::remove(temp_path);
-		return false;
-	}
-	filesystem::rename(temp_path, path, ec);
-	if (ec) {
-		filesystem::rename(backup_path, path, ec);
-		filesystem::remove(temp_path);
-		return false;
-	}
-	filesystem::remove(backup_path);
-	return true;
-}
-
+/**
+ * \brief Implementation of mfop::output_file; see the :core interface.
+ */
 bool output_file(
 	const OUTPUT_INFO& oip,
 	const configure::output_configuration& configuration,
@@ -1082,17 +1143,17 @@ bool output_file(
 	// point, and an escaping exception terminates AviUtl2 instead of
 	// reporting a failed output.
 	try {
-		check_info(oip);
+		const output_request request{ oip };
 
 		auto com_cleanup{ CoInitializeEx() };
 		auto mf_cleanup{ MFStartup() };
 
-		auto session{ make_initialized_sink_writer(oip, configuration, logger) };
-		auto deferred_finalize{ scope_exit([&] { session.abort(logger); }) };
+		output_session session{ make_initialized_sink_writer(request, configuration, logger) };
+		auto deferred_abort{ scope_exit([&] { session.abort(logger); }) };
 
 		log_configuration(configuration, logger);
 
-		oip.func_set_buffer_size(8, 8);
+		request.set_buffer_size(8, 8);
 
 		if (session.streams.video.has_value()) {
 			session.video_duration = get_average_time_per_frame(*session.streams.video->input_media_type);
@@ -1103,52 +1164,52 @@ bool output_file(
 
 		// Interleave by timestamp. Sending all video and then all audio
 		// forces the muxer to buffer one stream while waiting for the other.
-		auto frame{ 0 };
-		auto sample{ 0 };
-		auto video_ended{ false };
-		auto audio_ended{ false };
-		while ((session.streams.video.has_value() and frame < oip.n)
-			or (session.streams.audio.has_value() and sample < oip.audio_n)) {
-			if (session.streams.video.has_value() and frame >= oip.n and not video_ended) {
+		int32_t frame{ 0 };
+		int32_t sample{ 0 };
+		bool video_ended{ false };
+		bool audio_ended{ false };
+		while ((session.streams.video.has_value() and frame < request.frame_count)
+			or (session.streams.audio.has_value() and sample < request.audio_sample_count)) {
+			if (session.streams.video.has_value() and frame >= request.frame_count and not video_ended) {
 				session.end_video_segment();
 				video_ended = true;
 			}
-			if (session.streams.audio.has_value() and sample >= oip.audio_n and not audio_ended) {
+			if (session.streams.audio.has_value() and sample >= request.audio_sample_count and not audio_ended) {
 				session.end_audio_segment();
 				audio_ended = true;
 			}
 
-			const auto take_video{ [&] {
-				if (not session.streams.audio.has_value() or sample >= oip.audio_n) return true;
-				if (not session.streams.video.has_value() or frame >= oip.n) return false;
-				const auto video_time{ session.video_duration * frame };
-				const mf_time audio_time{ 10'000'000LL * sample / oip.audio_rate };
+			const bool take_video{ [&] {
+				if (not session.streams.audio.has_value() or sample >= request.audio_sample_count) return true;
+				if (not session.streams.video.has_value() or frame >= request.frame_count) return false;
+				const mf_time video_time{ session.video_duration * frame };
+				const mf_time audio_time{ 10'000'000LL * sample / request.audio_rate };
 				return video_time <= audio_time;
 			}() };
 
 			if (take_video and session.streams.video.has_value()) {
-				if (not session.write_video(oip, frame, configuration.is_accelerated))
+				if (not session.write_video(request, frame, configuration.is_accelerated))
 					return false;
 				++frame;
 			} else if (session.streams.audio.has_value()) {
-				if (not session.write_audio(oip, sample, not session.streams.video.has_value()))
+				if (not session.write_audio(request, sample, not session.streams.video.has_value()))
 					return false;
-				sample += oip.audio_rate;
+				sample += gsl::narrow<int32_t>(request.audio_rate);
 			}
 		}
 
 		logger.info(&logger, L"Finalizing. It may take a while...");
-		const auto finalize_hr{ session.finalize() };
+		const HRESULT finalize_hr{ session.finalize() };
+		deferred_abort.release();
 		if (FAILED(finalize_hr)) {
 			logger.error(&logger, format(L"Finalize failed. (0x{:08X})", bit_cast<uint32_t>(finalize_hr)).data());
 			return false;
 		}
 
-		const auto extension{ get_lower_extension(filesystem::path{ oip.savefile }) };
-		if (extension == ".mp4" or extension == ".m4a") {
-			auto relocated{ false };
+		if (request.is_mp4) {
+			bool relocated{ false };
 			try {
-				relocated = relocate_moov_before_mdat(filesystem::path{ oip.savefile });
+				relocated = mp4_fast_start::relocate_moov_before_mdat(request.savefile);
 			} catch (...) {
 				relocated = false;
 			}
