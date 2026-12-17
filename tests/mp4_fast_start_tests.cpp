@@ -6,7 +6,7 @@
  * \brief Tests for mfop::mp4_fast_start::relocate_moov_before_mdat.
  */
 
-import mfop:mp4_fast_start;
+import mfop.mp4_fast_start;
 
 import std;
 

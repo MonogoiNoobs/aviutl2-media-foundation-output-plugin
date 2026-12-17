@@ -3,7 +3,7 @@
  * \year		2025-2026
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
  * \file
- * \brief Implementation of the :mp4_fast_start partition.
+ * \brief Implementation of the mfop.mp4_fast_start module.
  */
 
 module;
@@ -13,7 +13,7 @@ module;
 
 #include <ranges>
 
-module mfop:mp4_fast_start;
+module mfop.mp4_fast_start;
 
 import std;
 
@@ -203,7 +203,7 @@ bool copy_range(ifstream& input, ofstream& output, uint64_t begin, uint64_t end)
 
 /**
  * \brief Implementation of mp4_fast_start::relocate_moov_before_mdat;
- * see the :mp4_fast_start interface.
+ * see the mfop.mp4_fast_start interface.
  */
 bool relocate_moov_before_mdat(const filesystem::path& path) {
 	ifstream input{ path, ios::binary };

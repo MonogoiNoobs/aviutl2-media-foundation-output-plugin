@@ -7,10 +7,10 @@
  */
 
 /**
- * \brief The public partitions are re-exported; :mp4_fast_start stays
- * internal to the module and is only imported for the implementation.
+ * \brief The public partitions are re-exported. MP4 fast-start lives
+ * in its own module, mfop.mp4_fast_start, so the tests can import it
+ * without the rest of this module.
  */
 export module mfop;
 export import :core;
 export import :configure;
-import :mp4_fast_start;

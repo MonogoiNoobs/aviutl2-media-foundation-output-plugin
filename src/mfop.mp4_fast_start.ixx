@@ -3,10 +3,10 @@
  * \year		2025-2026
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
  * \file
- * \brief Interface of the :mp4_fast_start partition.
+ * \brief Interface of the mfop.mp4_fast_start module.
  */
 
-export module mfop:mp4_fast_start;
+export module mfop.mp4_fast_start;
 
 import std;
 

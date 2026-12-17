@@ -49,7 +49,7 @@ module;
 module mfop;
 
 import :core;
-import :mp4_fast_start;
+import mfop.mp4_fast_start;
 
 import std;
 
