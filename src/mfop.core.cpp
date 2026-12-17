@@ -874,12 +874,11 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	const intptr_t buffer_end_addr{ buffer_begin_addr + buffer_size };
 
 	// MFCopyImage copies one plane and knows nothing about the size of
-	// the destination buffer, so check the extent before handing over.
-	auto copy_plane{ [&](byte_span src, size_t row_bytes, size_t rows, size_t dest_row_offset) -> void {
+	// the destination buffer, and the NV12 conversion writes planes
+	// directly, so check every plane extent before handing over.
+	auto checked_plane_begin{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) -> unsigned char* {
 		if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
 			throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
-		if (src.size() != row_bytes * rows)
-			throw winrt::hresult_invalid_argument{ L"Plane size does not match its dimensions" };
 
 		[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before MFCopyImage or direct writes")]]
 		const intptr_t first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
@@ -889,9 +888,18 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		if (low < buffer_begin_addr or high > buffer_end_addr)
 			throw winrt::hresult_out_of_bounds{ L"2D buffer is smaller than the frame" };
 
+		[[gsl::suppress("type.1", justification: "Converting the checked plane address back to a byte pointer")]]
+		return reinterpret_cast<unsigned char*>(first_row);
+	} };
+
+	auto copy_plane{ [&](byte_span src, size_t row_bytes, size_t rows, size_t dest_row_offset) -> void {
+		if (src.size() != row_bytes * rows)
+			throw winrt::hresult_invalid_argument{ L"Plane size does not match its dimensions" };
+
+		unsigned char* const dest{ checked_plane_begin(row_bytes, rows, dest_row_offset) };
 		[[gsl::suppress("type.1", justification: "MFCopyImage takes raw byte pointers; the extent was checked above")]]
 		winrt::check_hresult(MFCopyImage(
-			reinterpret_cast<unsigned char*>(first_row),
+			dest,
 			stride,
 			reinterpret_cast<const unsigned char*>(src.data()),
 			gsl::narrow<LONG>(row_bytes),
@@ -905,22 +913,6 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		// building an intermediate frame and copying it over.
 		[[gsl::suppress("type.1", justification: "YUY2 pixels are accessed as bytes for deinterleaving")]]
 		const unsigned char* const __restrict src{ reinterpret_cast<const unsigned char*>(pixels.data()) };
-
-		auto check_plane{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) -> unsigned char* {
-			if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
-				throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
-
-			[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before MFCopyImage or direct writes")]]
-		const intptr_t first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
-			const intptr_t last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
-			const intptr_t low{ first_row < last_row ? first_row : last_row };
-			const intptr_t high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
-			if (low < buffer_begin_addr or high > buffer_end_addr)
-				throw winrt::hresult_out_of_bounds{ L"2D buffer is smaller than the frame" };
-
-			[[gsl::suppress("type.1", justification: "Converting the checked plane address back to a byte pointer")]]
-			return reinterpret_cast<unsigned char*>(first_row);
-		} };
 
 		// Deinterleave one YUY2 row into a plane row, taking the bytes
 		// at the given offset (0 for Y, 1 for UV). The auto-vectorizer
@@ -955,7 +947,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		} };
 
 		// Y plane: every other byte of the YUY2 frame.
-		unsigned char* const __restrict y_plane{ check_plane(w, h, 0) };
+		unsigned char* const __restrict y_plane{ checked_plane_begin(w, h, 0) };
 		for (size_t y = 0; y < h; ++y)
 			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
 			convert_row(
@@ -966,7 +958,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 
 		// UV plane: the remaining bytes of the even rows, interleaved
 		// U/V, which is exactly the odd bytes in order.
-		unsigned char* const __restrict uv_plane{ check_plane(w, h / 2, h) };
+		unsigned char* const __restrict uv_plane{ checked_plane_begin(w, h / 2, h) };
 		for (size_t y = 0; y < h / 2; ++y)
 			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
 			convert_row(
