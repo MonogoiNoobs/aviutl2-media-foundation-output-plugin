@@ -40,7 +40,7 @@ module;
 		LPCSTR v{ project_file.get_param_string(get_param_key<key>()) }; \
 		config. ##key = v ? stoi(v) : get_default<key>(); \
 	} catch (...) { \
-		config. ##key = get_default<key>(); \
+		config. ##key = default_configuration. ##key; \
 	} \
 } while (0)
 
@@ -198,10 +198,10 @@ constexpr void on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, u
 	switch (id) {
 	case IDNO:
 		if (MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), get_default<is_hevc_preferable>());
-			SetDlgItemInt(dialog, IDC_EDIT1, get_default<video_quality>(), false);
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), get_default<audio_bit_rate>());
-			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), get_default<is_accelerated>());
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), default_configuration.is_hevc_preferable);
+			SetDlgItemInt(dialog, IDC_EDIT1, default_configuration.video_quality, false);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), default_configuration.audio_bit_rate);
+			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), default_configuration.is_accelerated);
 		}
 		break;
 	case IDOK:
