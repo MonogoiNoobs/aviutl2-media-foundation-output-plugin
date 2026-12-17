@@ -41,7 +41,7 @@ vector<unsigned char> box(array<char, 4> type, const vector<unsigned char>& payl
 	vector<unsigned char> out;
 	append_be32(out, static_cast<uint32_t>(payload.size() + 8));
 	append_type(out, type);
-	out.insert(out.end(), payload.begin(), payload.end());
+	out.insert_range(out.end(), payload);
 	return out;
 }
 
@@ -53,7 +53,7 @@ vector<unsigned char> large_box(array<char, 4> type, const vector<unsigned char>
 	append_be32(out, 1);
 	append_type(out, type);
 	append_be64(out, payload.size() + 16);
-	out.insert(out.end(), payload.begin(), payload.end());
+	out.insert_range(out.end(), payload);
 	return out;
 }
 
@@ -64,13 +64,13 @@ vector<unsigned char> open_box(array<char, 4> type, const vector<unsigned char>&
 	vector<unsigned char> out;
 	append_be32(out, 0);
 	append_type(out, type);
-	out.insert(out.end(), payload.begin(), payload.end());
+	out.insert_range(out.end(), payload);
 	return out;
 }
 
 vector<unsigned char> concat(initializer_list<vector<unsigned char>> parts) {
 	vector<unsigned char> out;
-	for (const auto& part : parts) out.insert(out.end(), part.begin(), part.end());
+	for (const auto& part : parts) out.insert_range(out.end(), part);
 	return out;
 }
 

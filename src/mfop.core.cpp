@@ -130,6 +130,7 @@ struct output_request {
 	 * \return 2 * width * height bytes, borrowed from the host buffer.
 	 */
 	byte_span video_frame(int32_t frame) const;
+
 	/**
 	 * \brief Fetches one second of interleaved PCM samples from the host.
 	 *
@@ -189,17 +190,21 @@ struct output_session {
 	 * \return False when the host reports an abort.
 	 */
 	bool write_video(const output_request& request, int32_t frame, bool is_accelerated);
+
 	/**
 	 * \brief Encodes the audio starting at the given sample position.
 	 * \return False when the host reports an abort.
 	 */
 	bool write_audio(const output_request& request, int32_t sample, bool report_progress);
+
 	void end_video_segment();
 	void end_audio_segment();
+
 	/**
 	 * \brief Finalizes the sink writer and returns its HRESULT as-is.
 	 */
 	HRESULT finalize();
+
 	/**
 	 * \brief Best-effort Finalize for the scope-guard path; never throws.
 	 */
@@ -554,11 +559,6 @@ void send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
 com_ptr<IMFAttributes> make_sink_writer_attributes(bool is_accelerated, bool is_mp4, LOG_HANDLE& logger) {
 	com_ptr<IMFAttributes> temp{};
 	winrt::check_hresult(MFCreateAttributes(out_ptr(temp), 4));
-
-	// Throttling stays enabled: samples are interleaved by timestamp,
-	// so WriteSample blocking is the backpressure that keeps raw
-	// frames from queueing without bound when the encoder is slower
-	// than frame rendering (software encoding in particular).
 
 	if (is_mp4) [[likely]] set_mp4_container(*temp);
 
@@ -930,15 +930,18 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 
 			size_t x{};
 			for (; x + 16 <= w; x += 16) {
-				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width"), gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
+				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
+				[[gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
 				const __m128i first{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x)) };
-				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width"), gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
+				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
+				[[gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
 				const __m128i second{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x + 16)) };
 				const __m128i packed{ _mm_unpacklo_epi64(
 					_mm_shuffle_epi8(first, mask),
 					_mm_shuffle_epi8(second, mask)
 				) };
-				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width"), gsl::suppress("type.1", justification: "SIMD store reinterprets the destination row as a vector")]]
+				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
+				[[gsl::suppress("type.1", justification: "SIMD store reinterprets the destination row as a vector")]]
 				_mm_storeu_si128(reinterpret_cast<__m128i*>(dest_row.get() + x), packed);
 			}
 			for (; x < w; ++x)
@@ -1099,10 +1102,10 @@ void output_session::abort(LOG_HANDLE& logger) noexcept {
 	}
 }
 
-[[nodiscard("MFShutdown() couldn't be called.")]]
 /**
  * \brief Starts Media Foundation; the returned guard calls MFShutdown.
  */
+[[nodiscard("MFShutdown() couldn't be called.")]]
 inline auto MFStartup(unsigned long flags = MFSTARTUP_FULL) {
 	winrt::check_hresult(::MFStartup(MF_VERSION, flags));
 	return unique_call<decltype(&::MFShutdown), ::MFShutdown>{};
