@@ -21,6 +21,10 @@ export module mfop:configure;
 import std;
 
 namespace mfop::configure {
+/**
+ * \brief Audio bit rate choices; the enumerator value is the stored
+ * index and the dialog combo-box position.
+ */
 enum struct audio_bit_rates {
 	kbps_96,
 	kbps_128,

@@ -38,7 +38,7 @@ module;
 #define LOAD_PARAM(config, project_file, key) do { \
 	try { \
 		LPCSTR v{ project_file.get_param_string(get_param_key<key>()) }; \
-		config. ##key = v ? stoi(v) : get_default<key>(); \
+		config. ##key = v ? stoi(v) : default_configuration. ##key; \
 	} catch (...) { \
 		config. ##key = default_configuration. ##key; \
 	} \
@@ -69,17 +69,6 @@ namespace mfop::configure {
 namespace {
 
 /**
- * \brief Audio bit rate choices; the enumerator value is the stored
- * index and the dialog combo-box position.
- */
-enum struct audio_bit_rates {
-	kbps_96,
-	kbps_128,
-	kbps_160,
-	kbps_192
-};
-
-/**
  * \brief Project-file parameter name for the setting key \p Key.
  */
 template<typename Key>
@@ -97,33 +86,16 @@ consteval const char* get_param_key() noexcept {
 }
 
 /**
- * \brief Default stored value for the setting key \p Key.
+ * \brief The default settings, from the member initializers of
+ * output_configuration; the load fallback and dialog reset read it.
  */
-template<typename Key>
-consteval int32_t get_default() noexcept {
-	if (same_as<Key, video_quality>)
-		return 70;
-	if (same_as<Key, audio_bit_rate>)
-		return to_underlying(audio_bit_rates::kbps_192);
-	if (same_as<Key, is_hevc_preferable>)
-		return FALSE;
-	if (same_as<Key, is_accelerated>)
-		return BST_UNCHECKED;
-
-
-	unreachable();
-}
+static constexpr output_configuration default_configuration{};
 
 /**
  * \brief The shared configuration edited by the dialog and persisted
  * to the project file.
  */
-static constinit output_configuration g_temp{
-	get_default<video_quality>(),
-	get_default<audio_bit_rate>(),
-	get_default<is_hevc_preferable>(),
-	get_default<is_accelerated>()
-};
+static constinit output_configuration g_temp{};
 
 }
 
