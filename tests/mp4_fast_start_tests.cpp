@@ -6,23 +6,17 @@
  * \brief Tests for mfop::mp4_fast_start::relocate_moov_before_mdat.
  */
 
+#include <CppUnitTest.h>
+
 import mfop.mp4_fast_start;
 
 import std;
 
 using namespace std;
+using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 namespace fs = std::filesystem;
 
 namespace {
-
-int failures{ 0 };
-
-void check(bool condition, string_view what) {
-	if (not condition) {
-		println(cerr, "FAIL: {}", what);
-		++failures;
-	}
-}
 
 void append_be32(vector<unsigned char>& out, uint32_t value) {
 	out.push_back(static_cast<unsigned char>(value >> 24));
@@ -113,12 +107,27 @@ vector<unsigned char> mdat(size_t payload_size) {
 	return box(array{ 'm', 'd', 'a', 't' }, vector<unsigned char>(payload_size, 0xAB));
 }
 
-fs::path write_temp(string_view name, const vector<unsigned char>& data) {
-	const fs::path path{ fs::temp_directory_path() / format("mfoutput-test-{}.mp4", name) };
-	ofstream output{ path, ios::binary | ios::trunc };
-	output.write(reinterpret_cast<const char*>(data.data()), static_cast<streamsize>(data.size()));
-	return path;
-}
+/**
+ * \brief A temporary MP4 file removed when the test ends, including
+ * when an assertion throws.
+ */
+struct temp_file {
+	fs::path path;
+
+	temp_file(string_view name, const vector<unsigned char>& data)
+		: path{ fs::temp_directory_path() / format("mfoutput-test-{}.mp4", name) } {
+		ofstream output{ path, ios::binary | ios::trunc };
+		output.write(reinterpret_cast<const char*>(data.data()), static_cast<streamsize>(data.size()));
+	}
+
+	~temp_file() {
+		error_code ec;
+		fs::remove(path, ec);
+	}
+
+	temp_file(const temp_file&) = delete;
+	temp_file& operator=(const temp_file&) = delete;
+};
 
 vector<unsigned char> read_all(const fs::path& path) {
 	ifstream input{ path, ios::binary };
@@ -142,9 +151,11 @@ bool type_at(const vector<unsigned char>& data, size_t offset, array<char, 4> ty
 		[](unsigned char a, char b) { return a == static_cast<unsigned char>(b); });
 }
 
-void check_no_leftovers(const fs::path& path, string_view what) {
-	check(not fs::exists(fs::path{ path }.concat(L".faststart.tmp")), what);
-	check(not fs::exists(fs::path{ path }.concat(L".faststart.bak")), what);
+void check_no_leftovers(const fs::path& path) {
+	Assert::IsFalse(fs::exists(fs::path{ path }.concat(L".faststart.tmp")),
+		L"temporary file left behind");
+	Assert::IsFalse(fs::exists(fs::path{ path }.concat(L".faststart.bak")),
+		L"backup file left behind");
 }
 
 /**
@@ -157,141 +168,128 @@ size_t first_entry_offset() {
 	return ftyp().size() + 5 * 8 + 8 + 8;
 }
 
-void test_stco_relocation() {
-	const auto moov{ moov_with(chunk_offsets(false, { 100, 200 })) };
-	const auto original{ concat({ ftyp(), mdat(64), moov }) };
-	const fs::path path{ write_temp("stco", original) };
-
-	check(mfop::mp4_fast_start::relocate_moov_before_mdat(path), "stco: returns true");
-	const auto result{ read_all(path) };
-	check(result.size() == original.size(), "stco: size preserved");
-	check(type_at(result, ftyp().size(), array{ 'm', 'o', 'o', 'v' }), "stco: moov before mdat");
-	check(type_at(result, ftyp().size() + moov.size(), array{ 'm', 'd', 'a', 't' }), "stco: mdat after moov");
-	check(read_be32_at(result, first_entry_offset()) == 100 + moov.size(), "stco: first entry shifted");
-	check(read_be32_at(result, first_entry_offset() + 4) == 200 + moov.size(), "stco: second entry shifted");
-	check_no_leftovers(path, "stco: no temp or backup left");
-	fs::remove(path);
-}
-
-void test_co64_relocation() {
-	const auto moov{ moov_with(chunk_offsets(true, { 0x1'0000'0000ULL })) };
-	const auto original{ concat({ ftyp(), mdat(32), moov }) };
-	const fs::path path{ write_temp("co64", original) };
-
-	check(mfop::mp4_fast_start::relocate_moov_before_mdat(path), "co64: returns true");
-	const auto result{ read_all(path) };
-	check(read_be64_at(result, first_entry_offset()) == 0x1'0000'0000ULL + moov.size(),
-		"co64: entry shifted");
-	check_no_leftovers(path, "co64: no temp or backup left");
-	fs::remove(path);
-}
-
-void test_already_fast_start() {
-	const auto original{ concat({ ftyp(), moov_with(chunk_offsets(false, { 100 })), mdat(64) }) };
-	const fs::path path{ write_temp("already", original) };
-
-	check(mfop::mp4_fast_start::relocate_moov_before_mdat(path), "already: returns true");
-	check(read_all(path) == original, "already: file unchanged");
-	fs::remove(path);
-}
-
-void test_large_size_moov() {
-	const auto inner{ box(array{ 't', 'r', 'a', 'k' },
-		box(array{ 'm', 'd', 'i', 'a' },
-			box(array{ 'm', 'i', 'n', 'f' },
-				box(array{ 's', 't', 'b', 'l' }, chunk_offsets(false, { 100 })))) ) };
-	const auto moov{ large_box(array{ 'm', 'o', 'o', 'v' }, inner) };
-	const auto original{ concat({ ftyp(), mdat(64), moov }) };
-	const fs::path path{ write_temp("largesize", original) };
-
-	check(mfop::mp4_fast_start::relocate_moov_before_mdat(path), "largesize: returns true");
-	const auto result{ read_all(path) };
-	check(result.size() == original.size(), "largesize: size preserved");
-	// The 64-bit header makes the entry sit 8 bytes later than usual.
-	check(read_be32_at(result, first_entry_offset() + 8) == 100 + moov.size(),
-		"largesize: entry shifted");
-	fs::remove(path);
-}
-
-void test_open_ended_moov() {
-	const auto inner{ box(array{ 't', 'r', 'a', 'k' },
-		box(array{ 'm', 'd', 'i', 'a' },
-			box(array{ 'm', 'i', 'n', 'f' },
-				box(array{ 's', 't', 'b', 'l' }, chunk_offsets(false, { 100 })))) ) };
-	const auto moov{ open_box(array{ 'm', 'o', 'o', 'v' }, inner) };
-	const auto original{ concat({ ftyp(), mdat(64), moov }) };
-	const fs::path path{ write_temp("openended", original) };
-
-	check(mfop::mp4_fast_start::relocate_moov_before_mdat(path), "open-ended: returns true");
-	const auto result{ read_all(path) };
-	check(result.size() == original.size(), "open-ended: size preserved");
-	check(read_be32_at(result, first_entry_offset()) == 100 + moov.size(),
-		"open-ended: entry shifted");
-	fs::remove(path);
-}
-
-void test_missing_boxes() {
-	const auto original{ concat({ ftyp(), mdat(64) }) };
-	const fs::path path{ write_temp("nomoov", original) };
-
-	check(not mfop::mp4_fast_start::relocate_moov_before_mdat(path), "no moov: returns false");
-	check(read_all(path) == original, "no moov: file unchanged");
-	fs::remove(path);
-}
-
-void test_truncated() {
-	auto original{ concat({ ftyp(), mdat(64), moov_with(chunk_offsets(false, { 100 })) }) };
-	original.resize(original.size() - 10);
-	const fs::path path{ write_temp("truncated", original) };
-
-	check(not mfop::mp4_fast_start::relocate_moov_before_mdat(path), "truncated: returns false");
-	check(read_all(path) == original, "truncated: file unchanged");
-	check_no_leftovers(path, "truncated: no temp or backup left");
-	fs::remove(path);
-}
-
-void test_stco_overflow() {
-	const auto original{ concat({
-		ftyp(), mdat(64),
-		moov_with(chunk_offsets(false, { numeric_limits<uint32_t>::max() - 4 }))
-	}) };
-	const fs::path path{ write_temp("overflow", original) };
-
-	check(not mfop::mp4_fast_start::relocate_moov_before_mdat(path), "overflow: returns false");
-	check(read_all(path) == original, "overflow: file unchanged");
-	check_no_leftovers(path, "overflow: no temp or backup left");
-	fs::remove(path);
-}
-
-void test_malformed_entry_count() {
-	vector<unsigned char> payload;
-	append_be32(payload, 0);
-	append_be32(payload, 100); // claims far more entries than fit
-	append_be32(payload, 100);
-	const auto original{ concat({
-		ftyp(), mdat(64),
-		moov_with(box(array{ 's', 't', 'c', 'o' }, payload))
-	}) };
-	const fs::path path{ write_temp("badcount", original) };
-
-	check(not mfop::mp4_fast_start::relocate_moov_before_mdat(path), "bad count: returns false");
-	check(read_all(path) == original, "bad count: file unchanged");
-	fs::remove(path);
-}
-
 } // namespace
 
-int main() {
-	test_stco_relocation();
-	test_co64_relocation();
-	test_already_fast_start();
-	test_large_size_moov();
-	test_open_ended_moov();
-	test_missing_boxes();
-	test_truncated();
-	test_stco_overflow();
-	test_malformed_entry_count();
+namespace mfop_tests {
 
-	if (failures == 0) println("All mp4_fast_start tests passed.");
-	return failures == 0 ? 0 : 1;
-}
+TEST_CLASS(Mp4FastStartTests) {
+public:
+	TEST_METHOD(StcoRelocation) {
+		const auto moov{ moov_with(chunk_offsets(false, { 100, 200 })) };
+		const auto original{ concat({ ftyp(), mdat(64), moov }) };
+		const temp_file file{ "stco", original };
+
+		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		const auto result{ read_all(file.path) };
+		Assert::AreEqual(original.size(), result.size(), L"size preserved");
+		Assert::IsTrue(type_at(result, ftyp().size(), array{ 'm', 'o', 'o', 'v' }),
+			L"moov before mdat");
+		Assert::IsTrue(type_at(result, ftyp().size() + moov.size(), array{ 'm', 'd', 'a', 't' }),
+			L"mdat after moov");
+		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
+			read_be32_at(result, first_entry_offset()), L"first entry shifted");
+		Assert::AreEqual(static_cast<uint32_t>(200 + moov.size()),
+			read_be32_at(result, first_entry_offset() + 4), L"second entry shifted");
+		check_no_leftovers(file.path);
+	}
+
+	TEST_METHOD(Co64Relocation) {
+		const auto moov{ moov_with(chunk_offsets(true, { 0x1'0000'0000ULL })) };
+		const auto original{ concat({ ftyp(), mdat(32), moov }) };
+		const temp_file file{ "co64", original };
+
+		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		const auto result{ read_all(file.path) };
+		Assert::AreEqual(0x1'0000'0000ULL + moov.size(),
+			read_be64_at(result, first_entry_offset()), L"entry shifted");
+		check_no_leftovers(file.path);
+	}
+
+	TEST_METHOD(AlreadyFastStart) {
+		const auto original{ concat({ ftyp(), moov_with(chunk_offsets(false, { 100 })), mdat(64) }) };
+		const temp_file file{ "already", original };
+
+		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+	}
+
+	TEST_METHOD(LargeSizeMoov) {
+		const auto inner{ box(array{ 't', 'r', 'a', 'k' },
+			box(array{ 'm', 'd', 'i', 'a' },
+				box(array{ 'm', 'i', 'n', 'f' },
+					box(array{ 's', 't', 'b', 'l' }, chunk_offsets(false, { 100 })))) ) };
+		const auto moov{ large_box(array{ 'm', 'o', 'o', 'v' }, inner) };
+		const auto original{ concat({ ftyp(), mdat(64), moov }) };
+		const temp_file file{ "largesize", original };
+
+		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		const auto result{ read_all(file.path) };
+		Assert::AreEqual(original.size(), result.size(), L"size preserved");
+		// The 64-bit header makes the entry sit 8 bytes later than usual.
+		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
+			read_be32_at(result, first_entry_offset() + 8), L"entry shifted");
+	}
+
+	TEST_METHOD(OpenEndedMoov) {
+		const auto inner{ box(array{ 't', 'r', 'a', 'k' },
+			box(array{ 'm', 'd', 'i', 'a' },
+				box(array{ 'm', 'i', 'n', 'f' },
+					box(array{ 's', 't', 'b', 'l' }, chunk_offsets(false, { 100 })))) ) };
+		const auto moov{ open_box(array{ 'm', 'o', 'o', 'v' }, inner) };
+		const auto original{ concat({ ftyp(), mdat(64), moov }) };
+		const temp_file file{ "openended", original };
+
+		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		const auto result{ read_all(file.path) };
+		Assert::AreEqual(original.size(), result.size(), L"size preserved");
+		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
+			read_be32_at(result, first_entry_offset()), L"entry shifted");
+	}
+
+	TEST_METHOD(MissingBoxes) {
+		const auto original{ concat({ ftyp(), mdat(64) }) };
+		const temp_file file{ "nomoov", original };
+
+		Assert::IsFalse(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+	}
+
+	TEST_METHOD(Truncated) {
+		auto original{ concat({ ftyp(), mdat(64), moov_with(chunk_offsets(false, { 100 })) }) };
+		original.resize(original.size() - 10);
+		const temp_file file{ "truncated", original };
+
+		Assert::IsFalse(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+		check_no_leftovers(file.path);
+	}
+
+	TEST_METHOD(StcoOverflow) {
+		const auto original{ concat({
+			ftyp(), mdat(64),
+			moov_with(chunk_offsets(false, { numeric_limits<uint32_t>::max() - 4 }))
+		}) };
+		const temp_file file{ "overflow", original };
+
+		Assert::IsFalse(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+		check_no_leftovers(file.path);
+	}
+
+	TEST_METHOD(MalformedEntryCount) {
+		vector<unsigned char> payload;
+		append_be32(payload, 0);
+		append_be32(payload, 100); // claims far more entries than fit
+		append_be32(payload, 100);
+		const auto original{ concat({
+			ftyp(), mdat(64),
+			moov_with(box(array{ 's', 't', 'c', 'o' }, payload))
+		}) };
+		const temp_file file{ "badcount", original };
+
+		Assert::IsFalse(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+	}
+};
+
+} // namespace mfop_tests
