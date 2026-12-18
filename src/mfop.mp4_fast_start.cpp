@@ -44,10 +44,13 @@ struct mp4_box {
 };
 
 /**
- * \brief Reads a big-endian 32-bit integer.
+ * \brief Reads a big-endian unsigned integer.
  */
-constexpr uint32_t read_be32(gsl::span<const unsigned char, 4> p) {
-	const uint32_t value{ bit_cast<uint32_t>(array{ gsl::at(p, 0), gsl::at(p, 1), gsl::at(p, 2), gsl::at(p, 3) }) };
+template<unsigned_integral UInt>
+constexpr UInt read_be(gsl::span<const unsigned char, sizeof(UInt)> p) {
+	array<unsigned char, sizeof(UInt)> bytes{};
+	ranges::copy(p, bytes.begin());
+	const UInt value{ bit_cast<UInt>(bytes) };
 	if constexpr (endian::native == endian::big) {
 		return value;
 	} else {
@@ -56,32 +59,12 @@ constexpr uint32_t read_be32(gsl::span<const unsigned char, 4> p) {
 }
 
 /**
- * \brief Reads a big-endian 64-bit integer.
+ * \brief Writes a big-endian unsigned integer.
  */
-constexpr uint64_t read_be64(gsl::span<const unsigned char, 8> p) {
-	const uint64_t value{ bit_cast<uint64_t>(array{ gsl::at(p, 0), gsl::at(p, 1), gsl::at(p, 2), gsl::at(p, 3), gsl::at(p, 4), gsl::at(p, 5), gsl::at(p, 6), gsl::at(p, 7) }) };
-	if constexpr (endian::native == endian::big) {
-		return value;
-	} else {
-		return byteswap(value);
-	}
-}
-
-/**
- * \brief Writes a big-endian 32-bit integer.
- */
-constexpr void write_be32(gsl::span<unsigned char, 4> p, uint32_t value) {
-	const uint32_t swapped{ endian::native == endian::big ? value : byteswap(value) };
-	const array<unsigned char, 4> bytes{ bit_cast<array<unsigned char, 4>>(swapped) };
-	ranges::copy(bytes, p.begin());
-}
-
-/**
- * \brief Writes a big-endian 64-bit integer.
- */
-constexpr void write_be64(gsl::span<unsigned char, 8> p, uint64_t value) {
-	const uint64_t swapped{ endian::native == endian::big ? value : byteswap(value) };
-	const array<unsigned char, 8> bytes{ bit_cast<array<unsigned char, 8>>(swapped) };
+template<unsigned_integral UInt>
+constexpr void write_be(gsl::span<unsigned char, sizeof(UInt)> p, UInt value) {
+	const UInt swapped{ endian::native == endian::big ? value : byteswap(value) };
+	const array<unsigned char, sizeof(UInt)> bytes{ bit_cast<array<unsigned char, sizeof(UInt)>>(swapped) };
 	ranges::copy(bytes, p.begin());
 }
 
@@ -102,13 +85,13 @@ vector<mp4_box> read_top_level_boxes(ifstream& input, uint64_t file_size) {
 		input.read(reinterpret_cast<char*>(header.data()), 8);
 		if (not input) break;
 
-		uint64_t size{ read_be32(gsl::span{ header }.first<4>()) };
+		uint64_t size{ read_be<uint32_t>(gsl::span{ header }.first<sizeof(uint32_t)>()) };
 		size_t header_size{ 8uz };
 		if (size == 1) {
 			[[gsl::suppress("type.1", justification: "istream reads into a char buffer; the header bytes are parsed as unsigned char")]]
-			input.read(reinterpret_cast<char*>(gsl::span{ header }.subspan<8, 8>().data()), 8);
+			input.read(reinterpret_cast<char*>(gsl::span{ header }.subspan<8, sizeof(uint64_t)>().data()), 8);
 			if (not input) break;
-			size = read_be64(gsl::span{ header }.subspan<8, 8>());
+			size = read_be<uint64_t>(gsl::span{ header }.subspan<8, sizeof(uint64_t)>());
 			header_size = 16;
 		} else if (size == 0) {
 			size = file_size - offset;
@@ -141,12 +124,12 @@ bool adjust_chunk_offsets(gsl::span<unsigned char> box, uint64_t delta) {
 
 	size_t offset{ 0 };
 	while (offset + 8 <= box.size()) {
-		const uint32_t size32{ read_be32(box.subspan(offset).first<4>()) };
+		const uint32_t size32{ read_be<uint32_t>(box.subspan(offset).first<sizeof(uint32_t)>()) };
 		uint64_t size{ size32 };
 		size_t header_size{ 8uz };
 		if (size32 == 1) {
 			if (offset + 16 > box.size()) return false;
-			size = read_be64(box.subspan(offset + 8).first<8>());
+			size = read_be<uint64_t>(box.subspan(offset + 8).first<sizeof(uint64_t)>());
 			header_size = 16;
 		} else if (size32 == 0) {
 			size = box.size() - offset;
@@ -160,18 +143,18 @@ bool adjust_chunk_offsets(gsl::span<unsigned char> box, uint64_t delta) {
 		if (ranges::contains(container_types, type)) {
 			if (not adjust_chunk_offsets(payload, delta)) return false;
 		} else if (type == array{ 's', 't', 'c', 'o' } or type == array{ 'c', 'o', '6', '4' }) {
-			const size_t entry_size{ gsl::at(type, 0) == 's' ? 4uz : 8uz };
+			const size_t entry_size{ gsl::at(type, 0) == 's' ? sizeof(uint32_t) : sizeof(uint64_t) };
 			if (payload.size() < 8) return false;
-			const uint32_t entry_count{ read_be32(payload.subspan(4).first<4>()) };
+			const uint32_t entry_count{ read_be<uint32_t>(payload.subspan(4).first<sizeof(uint32_t)>()) };
 			if (payload.size() < 8 + entry_count * entry_size) return false;
 			for (const uint32_t i : views::iota(0u, entry_count)) {
 				const gsl::span<unsigned char> entry{ payload.subspan(8 + i * entry_size, entry_size) };
-				if (entry_size == 4) {
-					const uint64_t value{ static_cast<uint64_t>(read_be32(entry.first<4>())) + delta };
+				if (entry_size == sizeof(uint32_t)) {
+					const uint64_t value{ static_cast<uint64_t>(read_be<uint32_t>(entry.first<sizeof(uint32_t)>())) + delta };
 					if (value > numeric_limits<uint32_t>::max()) return false;
-					write_be32(entry.first<4>(), gsl::narrow<uint32_t>(value));
+					write_be<uint32_t>(entry.first<sizeof(uint32_t)>(), gsl::narrow<uint32_t>(value));
 				} else {
-					write_be64(entry.first<8>(), read_be64(entry.first<8>()) + delta);
+					write_be<uint64_t>(entry.first<sizeof(uint64_t)>(), read_be<uint64_t>(entry.first<sizeof(uint64_t)>()) + delta);
 				}
 			}
 		}

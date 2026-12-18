@@ -18,16 +18,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-void append_be32(vector<unsigned char>& out, uint32_t value) {
-	out.push_back(static_cast<unsigned char>(value >> 24));
-	out.push_back(static_cast<unsigned char>(value >> 16));
-	out.push_back(static_cast<unsigned char>(value >> 8));
-	out.push_back(static_cast<unsigned char>(value));
-}
-
-void append_be64(vector<unsigned char>& out, uint64_t value) {
-	append_be32(out, static_cast<uint32_t>(value >> 32));
-	append_be32(out, static_cast<uint32_t>(value));
+template<unsigned_integral UInt>
+void append_be(vector<unsigned char>& out, UInt value) {
+	const UInt swapped{ endian::native == endian::big ? value : byteswap(value) };
+	const array<unsigned char, sizeof(UInt)> bytes{ bit_cast<array<unsigned char, sizeof(UInt)>>(swapped) };
+	out.append_range(bytes);
 }
 
 void append_type(vector<unsigned char>& out, array<char, 4> type) {
@@ -39,9 +34,9 @@ void append_type(vector<unsigned char>& out, array<char, 4> type) {
  */
 vector<unsigned char> box(array<char, 4> type, const vector<unsigned char>& payload) {
 	vector<unsigned char> out;
-	append_be32(out, static_cast<uint32_t>(payload.size() + 8));
+	append_be<uint32_t>(out, static_cast<uint32_t>(payload.size() + 8));
 	append_type(out, type);
-	out.insert_range(out.end(), payload);
+	out.append_range(payload);
 	return out;
 }
 
@@ -50,10 +45,10 @@ vector<unsigned char> box(array<char, 4> type, const vector<unsigned char>& payl
  */
 vector<unsigned char> large_box(array<char, 4> type, const vector<unsigned char>& payload) {
 	vector<unsigned char> out;
-	append_be32(out, 1);
+	append_be<uint32_t>(out, 1);
 	append_type(out, type);
-	append_be64(out, payload.size() + 16);
-	out.insert_range(out.end(), payload);
+	append_be<uint64_t>(out, payload.size() + 16);
+	out.append_range(payload);
 	return out;
 }
 
@@ -62,15 +57,15 @@ vector<unsigned char> large_box(array<char, 4> type, const vector<unsigned char>
  */
 vector<unsigned char> open_box(array<char, 4> type, const vector<unsigned char>& payload) {
 	vector<unsigned char> out;
-	append_be32(out, 0);
+	append_be<uint32_t>(out, 0);
 	append_type(out, type);
-	out.insert_range(out.end(), payload);
+	out.append_range(payload);
 	return out;
 }
 
 vector<unsigned char> concat(initializer_list<vector<unsigned char>> parts) {
 	vector<unsigned char> out;
-	for (const auto& part : parts) out.insert_range(out.end(), part);
+	for (const auto& part : parts) out.append_range(part);
 	return out;
 }
 
@@ -79,11 +74,11 @@ vector<unsigned char> concat(initializer_list<vector<unsigned char>> parts) {
  */
 vector<unsigned char> chunk_offsets(bool wide, initializer_list<uint64_t> entries) {
 	vector<unsigned char> payload;
-	append_be32(payload, 0); // version and flags
-	append_be32(payload, static_cast<uint32_t>(entries.size()));
+	append_be<uint32_t>(payload, 0); // version and flags
+	append_be<uint32_t>(payload, static_cast<uint32_t>(entries.size()));
 	for (const uint64_t entry : entries) {
-		if (wide) append_be64(payload, entry);
-		else append_be32(payload, static_cast<uint32_t>(entry));
+		if (wide) append_be<uint64_t>(payload, entry);
+		else append_be<uint32_t>(payload, static_cast<uint32_t>(entry));
 	}
 	return box(wide ? array{ 'c', 'o', '6', '4' } : array{ 's', 't', 'c', 'o' }, payload);
 }
@@ -134,16 +129,13 @@ vector<unsigned char> read_all(const fs::path& path) {
 	return { istreambuf_iterator<char>{ input }, istreambuf_iterator<char>{} };
 }
 
-uint32_t read_be32_at(const vector<unsigned char>& data, size_t offset) {
-	return (static_cast<uint32_t>(data.at(offset)) << 24)
-		| (static_cast<uint32_t>(data.at(offset + 1)) << 16)
-		| (static_cast<uint32_t>(data.at(offset + 2)) << 8)
-		| static_cast<uint32_t>(data.at(offset + 3));
-}
-
-uint64_t read_be64_at(const vector<unsigned char>& data, size_t offset) {
-	return (static_cast<uint64_t>(read_be32_at(data, offset)) << 32)
-		| read_be32_at(data, offset + 4);
+template<unsigned_integral UInt>
+UInt read_be_at(const vector<unsigned char>& data, size_t offset) {
+	UInt value{};
+	for (const size_t i : views::iota(0uz, sizeof(UInt))) {
+		value = static_cast<UInt>((value << 8) | data.at(offset + i));
+	}
+	return value;
 }
 
 bool type_at(const vector<unsigned char>& data, size_t offset, array<char, 4> type) {
@@ -187,9 +179,9 @@ public:
 		Assert::IsTrue(type_at(result, ftyp().size() + moov.size(), array{ 'm', 'd', 'a', 't' }),
 			L"mdat after moov");
 		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
-			read_be32_at(result, first_entry_offset()), L"first entry shifted");
+			read_be_at<uint32_t>(result, first_entry_offset()), L"first entry shifted");
 		Assert::AreEqual(static_cast<uint32_t>(200 + moov.size()),
-			read_be32_at(result, first_entry_offset() + 4), L"second entry shifted");
+			read_be_at<uint32_t>(result, first_entry_offset() + sizeof(uint32_t)), L"second entry shifted");
 		check_no_leftovers(file.path);
 	}
 
@@ -201,7 +193,7 @@ public:
 		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(0x1'0000'0000ULL + moov.size(),
-			read_be64_at(result, first_entry_offset()), L"entry shifted");
+			read_be_at<uint64_t>(result, first_entry_offset()), L"entry shifted");
 		check_no_leftovers(file.path);
 	}
 
@@ -227,7 +219,7 @@ public:
 		Assert::AreEqual(original.size(), result.size(), L"size preserved");
 		// The 64-bit header makes the entry sit 8 bytes later than usual.
 		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
-			read_be32_at(result, first_entry_offset() + 8), L"entry shifted");
+			read_be_at<uint32_t>(result, first_entry_offset() + 8), L"entry shifted");
 	}
 
 	TEST_METHOD(OpenEndedMoov) {
@@ -243,7 +235,7 @@ public:
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(original.size(), result.size(), L"size preserved");
 		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
-			read_be32_at(result, first_entry_offset()), L"entry shifted");
+			read_be_at<uint32_t>(result, first_entry_offset()), L"entry shifted");
 	}
 
 	TEST_METHOD(MissingBoxes) {
@@ -278,9 +270,9 @@ public:
 
 	TEST_METHOD(MalformedEntryCount) {
 		vector<unsigned char> payload;
-		append_be32(payload, 0);
-		append_be32(payload, 100); // claims far more entries than fit
-		append_be32(payload, 100);
+		append_be<uint32_t>(payload, 0);
+		append_be<uint32_t>(payload, 100); // claims far more entries than fit
+		append_be<uint32_t>(payload, 100);
 		const auto original{ concat({
 			ftyp(), mdat(64),
 			moov_with(box(array{ 's', 't', 'c', 'o' }, payload))
