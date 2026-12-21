@@ -163,7 +163,7 @@ struct output_request {
 	bool has_video;
 	bool has_audio;
 	bool is_audio_extension;
-	bool is_wma;
+	bool is_asf;
 	bool is_mp4;
 	resolution video_resolution;
 	frame_rate video_frame_rate;
@@ -222,26 +222,26 @@ struct sample_buffer {
 };
 
 /**
- * \brief Returns the lower-cased extension of \p path, dot included,
+ * \brief Returns the upper-cased extension of \p path, dot included,
  * so format decisions compare against one spelling.
  */
-filesystem::path get_lower_extension(const filesystem::path& path) {
+filesystem::path get_upper_extension(const filesystem::path& path) {
 	wstring extension{ path.extension().wstring() };
 	ranges::transform(extension, extension.begin(), [](wchar_t c) {
-		return gsl::narrow<wchar_t>(towlower(c));
+		return toupper(c, locale::classic());
 	});
-	return filesystem::path{ extension };
+	return extension;
 }
 
 output_request::output_request(const OUTPUT_INFO& info) :
 	info{ info },
 	savefile{ info.savefile },
-	extension{ get_lower_extension(savefile) },
+	extension{ get_upper_extension(savefile) },
 	has_video{ cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_VIDEO, 0) },
 	has_audio{ cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_AUDIO, 0) },
-	is_audio_extension{ extension == ".wma" or extension == ".m4a" },
-	is_wma{ extension == ".wmv" or extension == ".wma" },
-	is_mp4{ extension == ".mp4" or extension == ".m4a" },
+	is_audio_extension{ extension == ".WMA" or extension == ".M4A" },
+	is_asf{ extension == ".WMV" or extension == ".WMA" },
+	is_mp4{ extension == ".MP4" or extension == ".M4A" },
 	video_resolution{
 		has_video ? gsl::narrow<uint32_t>(info.w) : 0,
 		has_video ? gsl::narrow<uint32_t>(info.h) : 0
@@ -320,12 +320,9 @@ mf_time get_average_time_per_frame(IMFMediaType& media_type) {
  * \brief Output codec for an extension: HEVC or H.264 for MP4 by
  * preference, VC-1 for WMV, H.264 as the fallback.
  */
-constexpr winrt::guid get_suitable_output_video_format_guid(
-	const filesystem::path& extension,
-	bool is_hevc_preferable
-) {
-	if (extension == ".mp4") [[likely]] return is_hevc_preferable ? MFVideoFormat_HEVC : MFVideoFormat_H264;
-	if (extension == ".wmv") return MFVideoFormat_WVC1;
+constexpr winrt::guid get_suitable_output_video_format_guid(const output_request& request, bool is_hevc_preferable) {
+	if (request.is_mp4) [[likely]] return is_hevc_preferable ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+	if (request.is_asf) return MFVideoFormat_WVC1;
 	return MFVideoFormat_H264;
 }
 
@@ -344,7 +341,7 @@ writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, size_t size) 
 byte_span output_request::video_frame(int32_t frame) const {
 	void* ptr{ info.func_get_video(frame, FCC('YUY2')) };
 	const size_t size{ 2uz * video_resolution.width * video_resolution.height };
-	const gsl::strict_not_null<void*> ptr_not_null{ gsl::make_strict_not_null(ptr) };
+	const gsl::strict_not_null<void*> ptr_not_null{ ptr };
 	return to_byte_span(ptr_not_null, size);
 }
 
@@ -353,7 +350,7 @@ byte_span output_request::audio_samples(int32_t start) const {
 	void* ptr{ info.func_get_audio(start, info.audio_rate, &actual_samples, WAVE_FORMAT_PCM) };
 	if (actual_samples <= 0) return {};
 
-	const gsl::strict_not_null<void*> ptr_not_null{ gsl::make_strict_not_null(ptr) };
+	const gsl::strict_not_null<void*> ptr_not_null{ ptr };
 	const size_t byte_count{ gsl::narrow<size_t>(actual_samples) * get_pcm_block_alignment(audio_channels) };
 	return to_byte_span(ptr_not_null, byte_count);
 }
@@ -403,13 +400,6 @@ com_ptr<IMFDXGIDeviceManager> make_d3d_manager(ID3D11Device& d3d11_device, LOG_H
 	winrt::check_hresult(dxgi_device_manager->ResetDevice(&d3d11_device, reset_token));
 
 	return dxgi_device_manager;
-}
-
-/**
- * \brief Selects the MPEG-4 container on sink-writer attributes.
- */
-void set_mp4_container(IMFAttributes& attr) {
-	winrt::check_hresult(attr.SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4));
 }
 
 /**
@@ -513,10 +503,8 @@ stream_set make_input_media_types(
 	const output_request& request,
 	optional<winrt::guid> output_video_format,
 	bool is_accelerated = false,
-	bool is_wma = false
+	bool is_asf = false
 ) {
-	const bool is_asf{ is_wma };
-
 	stream_set result;
 	if (request.has_video and output_video_format.has_value()) {
 		result.video = stream{ .input_media_type = make_input_media_type(
@@ -556,11 +544,9 @@ void send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
  * \brief Builds sink-writer attributes, wiring the D3D manager when
  * hardware acceleration is on.
  */
-com_ptr<IMFAttributes> make_sink_writer_attributes(bool is_accelerated, bool is_mp4, LOG_HANDLE& logger) {
+com_ptr<IMFAttributes> make_sink_writer_attributes(bool is_accelerated, LOG_HANDLE& logger) {
 	com_ptr<IMFAttributes> temp{};
 	winrt::check_hresult(MFCreateAttributes(out_ptr(temp), 4));
-
-	if (is_mp4) [[likely]] set_mp4_container(*temp);
 
 	if (is_accelerated) {
 		com_ptr<ID3D11Device> d3d_device{ make_d3d11_device() };
@@ -578,10 +564,9 @@ com_ptr<IMFAttributes> make_sink_writer_attributes(bool is_accelerated, bool is_
 com_ptr<IMFSinkWriter> make_sink_writer(
 	zwstring_view output_name,
 	bool is_accelerated,
-	bool is_mp4,
 	LOG_HANDLE& logger
 ) {
-	const com_ptr<IMFAttributes> sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, is_mp4, logger) };
+	const com_ptr<IMFAttributes> sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, logger) };
 
 	com_ptr<IMFSinkWriter> sink_writer{};
 	winrt::check_hresult(
@@ -660,12 +645,12 @@ uint32_t configure_output(
 com_ptr<IMFMediaType> make_output_media_type(
 	IMFMediaType& input_media_type,
 	int32_t output_bit_rate,
-	bool is_wma
+	bool is_asf
 ) {
 	const com_ptr<IMFMediaType> temp{ make_media_type() };
 
 	winrt::check_hresult(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
-	winrt::check_hresult(temp->SetGUID(MF_MT_SUBTYPE, is_wma ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
+	winrt::check_hresult(temp->SetGUID(MF_MT_SUBTYPE, is_asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
 	winrt::check_hresult(temp->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2)));
 	winrt::check_hresult(temp->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (3 + output_bit_rate) * 4000));
 	winrt::check_hresult(temp->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)));
@@ -718,12 +703,12 @@ uint32_t configure_audio_input(
 	IMFSinkWriter& sink_writer,
 	uint32_t index,
 	uint32_t quality,
-	bool is_wma,
+	bool is_asf,
 	IMFMediaType& input_audio_media_type
 ) {
 	com_ptr<IMFAttributes> encoder_attributes{};
 
-	if (is_wma) {
+	if (is_asf) {
 		winrt::check_hresult(MFCreateAttributes(out_ptr(encoder_attributes), 3));
 		enable_vc1_qvba(*encoder_attributes, quality);
 	}
@@ -759,10 +744,10 @@ uint32_t configure_stream(
 	uint32_t quality,
 	IMFMediaType& input_media_type,
 	IMFMediaType& output_media_type,
-	bool is_wma
+	bool is_asf
 ) {
 	const uint32_t index{ configure_output(sink_writer, output_media_type) };
-	configure_audio_input(sink_writer, index, quality, is_wma, input_media_type);
+	configure_audio_input(sink_writer, index, quality, is_asf, input_media_type);
 	return index;
 }
 
@@ -778,14 +763,14 @@ void configure_streams(
 	const optional<com_ptr<IMFMediaType>>& output_video_media_type,
 	const optional<com_ptr<IMFMediaType>>& output_audio_media_type,
 	const optional<winrt::guid>& output_video_format,
-	bool is_wma
+	bool is_asf
 ) {
 	if (streams.video.has_value() and output_video_media_type.has_value() and output_video_format.has_value()) {
 		streams.video->index = configure_stream(sink_writer, quality, *streams.video->input_media_type, *output_video_media_type.value(), output_video_format.value());
 	}
 
 	if (streams.audio.has_value() and output_audio_media_type.has_value()) {
-		streams.audio->index = configure_stream(sink_writer, output_bit_rate, quality, *streams.audio->input_media_type, *output_audio_media_type.value(), is_wma);
+		streams.audio->index = configure_stream(sink_writer, output_bit_rate, quality, *streams.audio->input_media_type, *output_audio_media_type.value(), is_asf);
 	}
 }
 
@@ -793,7 +778,7 @@ void configure_streams(
  * \brief Creates the sink writer, configures its streams, and begins
  * writing, returning the ready session.
  */
-output_session make_initialized_sink_writer(
+output_session make_session(
 	const output_request& request,
 	const configure::output_configuration& configuration,
 	LOG_HANDLE& logger
@@ -801,9 +786,9 @@ output_session make_initialized_sink_writer(
 	optional<winrt::guid> output_video_format;
 
 	if (request.has_video and not request.is_audio_extension)
-		output_video_format = get_suitable_output_video_format_guid(request.extension, configuration.is_hevc_preferable);
+		output_video_format = get_suitable_output_video_format_guid(request, configuration.is_hevc_preferable);
 
-	stream_set streams{ make_input_media_types(request, output_video_format, configuration.is_accelerated, request.is_wma) };
+	stream_set streams{ make_input_media_types(request, output_video_format, configuration.is_accelerated, request.is_asf) };
 
 	optional<com_ptr<IMFMediaType>> output_video_media_type;
 	if (streams.video.has_value() and output_video_format.has_value())
@@ -811,11 +796,11 @@ output_session make_initialized_sink_writer(
 
 	optional<com_ptr<IMFMediaType>> output_audio_media_type;
 	if (streams.audio.has_value())
-		output_audio_media_type = make_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_wma);
+		output_audio_media_type = make_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf);
 
-	com_ptr<IMFSinkWriter> sink_writer{ make_sink_writer(request.savefile.c_str(), configuration.is_accelerated, request.is_mp4, logger) };
+	com_ptr<IMFSinkWriter> sink_writer{ make_sink_writer(request.savefile.c_str(), configuration.is_accelerated, logger) };
 
-	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_wma);
+	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_asf);
 
 	winrt::check_hresult(sink_writer->BeginWriting());
 
@@ -954,8 +939,8 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		for (size_t y = 0; y < h; ++y)
 			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
 			convert_row(
-				gsl::strict_not_null<const unsigned char* __restrict>{ src + y * 2 * w },
-				gsl::strict_not_null<unsigned char* __restrict>{ y_plane + gsl::narrow<ptrdiff_t>(y) * stride },
+				gsl::make_strict_not_null<const unsigned char* __restrict>(src + y * 2 * w),
+				gsl::make_strict_not_null<unsigned char* __restrict>(y_plane + gsl::narrow<ptrdiff_t>(y) * stride),
 				0
 			);
 
@@ -965,8 +950,8 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		for (size_t y = 0; y < h / 2; ++y)
 			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
 			convert_row(
-				gsl::strict_not_null<const unsigned char* __restrict>{ src + 2 * y * 2 * w },
-				gsl::strict_not_null<unsigned char* __restrict>{ uv_plane + gsl::narrow<ptrdiff_t>(y) * stride },
+				gsl::make_strict_not_null<const unsigned char* __restrict>(src + 2 * y * 2 * w),
+				gsl::make_strict_not_null<unsigned char* __restrict>(uv_plane + gsl::narrow<ptrdiff_t>(y) * stride),
 				1
 			);
 	} else {
@@ -1023,7 +1008,7 @@ void copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 	if (buffer_size < pcm.size())
 		throw winrt::hresult_out_of_bounds{ L"Audio buffer is smaller than the sample" };
 
-	const gsl::strict_not_null<unsigned char*> buffer_begin_not_null{ gsl::make_strict_not_null(buffer_begin) };
+	const gsl::strict_not_null<unsigned char*> buffer_begin_not_null{ buffer_begin };
 	const writable_byte_span dest{ to_byte_span(buffer_begin_not_null, buffer_size) };
 
 	ranges::copy(pcm, dest.begin());
@@ -1130,7 +1115,7 @@ void log_configuration(const configure::output_configuration& configuration, LOG
  * \brief Implementation of mfop::output_file; see the :core interface.
  */
 bool output_file(
-	const OUTPUT_INFO& oip,
+	const OUTPUT_INFO& info,
 	const configure::output_configuration& configuration,
 	LOG_HANDLE& logger
 ) noexcept {
@@ -1138,12 +1123,12 @@ bool output_file(
 	// point, and an escaping exception terminates AviUtl2 instead of
 	// reporting a failed output.
 	try {
-		const output_request request{ oip };
+		const output_request request{ info };
 
 		auto com_cleanup{ CoInitializeEx() };
 		auto mf_cleanup{ MFStartup() };
 
-		output_session session{ make_initialized_sink_writer(request, configuration, logger) };
+		output_session session{ make_session(request, configuration, logger) };
 		auto deferred_abort{ scope_exit([&] { session.abort(logger); }) };
 
 		log_configuration(configuration, logger);
