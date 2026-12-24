@@ -119,7 +119,7 @@ struct output_request {
 	/**
 	 * \brief Interprets and validates the host request.
 	 * \param info Host output description; borrowed, not owned.
-	 * \throws winrt::hresult_invalid_argument When there is neither
+	 * \throws invalid_argument When there is neither
 	 *         video nor audio, or an audio-only extension is chosen
 	 *         without audio.
 	 */
@@ -315,10 +315,10 @@ output_request::output_request(const OUTPUT_INFO& info) :
 	audio_sample_count{ info.audio_n }
 {
 	if (not has_video and not has_audio)
-		throw winrt::hresult_invalid_argument{ L"No input found" };
+		throw invalid_argument{ "No input found" };
 
 	if (is_audio_extension and not has_audio)
-		throw winrt::hresult_invalid_argument{ L"You've just tried to output audio WITHOUT audio!" };
+		throw invalid_argument{ "You've just tried to output audio WITHOUT audio!" };
 }
 
 /**
@@ -350,7 +350,7 @@ constexpr winrt::guid get_suitable_input_video_format(bool is_accelerated) {
  */
 resolution get_resolution(IMFMediaType& media_type) {
 	resolution result{};
-	winrt::check_hresult(MFGetAttributeSize(&media_type, MF_MT_FRAME_SIZE, &result.width, &result.height));
+	THROW_IF_FAILED(MFGetAttributeSize(&media_type, MF_MT_FRAME_SIZE, &result.width, &result.height));
 	return result;
 }
 
@@ -359,7 +359,7 @@ resolution get_resolution(IMFMediaType& media_type) {
  */
 frame_rate get_fps(IMFMediaType& media_type) {
 	frame_rate result{};
-	winrt::check_hresult(MFGetAttributeRatio(&media_type, MF_MT_FRAME_RATE, &result.rate, &result.scale));
+	THROW_IF_FAILED(MFGetAttributeRatio(&media_type, MF_MT_FRAME_RATE, &result.rate, &result.scale));
 	return result;
 }
 
@@ -370,7 +370,7 @@ mf_time get_average_time_per_frame(IMFMediaType& media_type) {
 	const frame_rate fps{ get_fps(media_type) };
 
 	uint64_t result{};
-	winrt::check_hresult(MFFrameRateToAverageTimePerFrame(fps.rate, fps.scale, &result));
+	THROW_IF_FAILED(MFFrameRateToAverageTimePerFrame(fps.rate, fps.scale, &result));
 
 	return mf_time{ gsl::narrow<int64_t>(result) };
 }
@@ -430,7 +430,7 @@ com_ptr<ID3D11Device> make_d3d11_device() {
 		D3D_FEATURE_LEVEL_9_1
 	};
 
-	winrt::check_hresult(D3D11CreateDevice(
+	THROW_IF_FAILED(D3D11CreateDevice(
 		nullptr,
 		D3D_DRIVER_TYPE_HARDWARE,
 		nullptr,
@@ -455,8 +455,8 @@ com_ptr<IMFDXGIDeviceManager> make_d3d_manager(ID3D11Device& d3d11_device, LOG_H
 	com_ptr<IMFDXGIDeviceManager> dxgi_device_manager{};
 
 	uint32_t reset_token{};
-	winrt::check_hresult(MFCreateDXGIDeviceManager(&reset_token, out_ptr(dxgi_device_manager)));
-	winrt::check_hresult(dxgi_device_manager->ResetDevice(&d3d11_device, reset_token));
+	THROW_IF_FAILED(MFCreateDXGIDeviceManager(&reset_token, out_ptr(dxgi_device_manager)));
+	THROW_IF_FAILED(dxgi_device_manager->ResetDevice(&d3d11_device, reset_token));
 
 	return dxgi_device_manager;
 }
@@ -466,7 +466,7 @@ com_ptr<IMFDXGIDeviceManager> make_d3d_manager(ID3D11Device& d3d11_device, LOG_H
  */
 com_ptr<IMFMediaType> make_media_type() {
 	com_ptr<IMFMediaType> media_type{};
-	winrt::check_hresult(MFCreateMediaType(out_ptr(media_type)));
+	THROW_IF_FAILED(MFCreateMediaType(out_ptr(media_type)));
 	return media_type;
 }
 
@@ -475,9 +475,9 @@ com_ptr<IMFMediaType> make_media_type() {
  * \param quality Quality value from 1 to 100.
  */
 void enable_vc1_qvba(IMFAttributes& attributes, uint32_t quality) {
-	winrt::check_hresult(attributes.SetUINT32(MFPKEY_VBRENABLED.fmtid, true));
-	winrt::check_hresult(attributes.SetUINT32(MFPKEY_CONSTRAIN_ENUMERATED_VBRQUALITY.fmtid, true));
-	winrt::check_hresult(attributes.SetUINT32(MFPKEY_DESIRED_VBRQUALITY.fmtid, quality));
+	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_VBRENABLED.fmtid, true));
+	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_CONSTRAIN_ENUMERATED_VBRQUALITY.fmtid, true));
+	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_DESIRED_VBRQUALITY.fmtid, quality));
 }
 
 /**
@@ -486,26 +486,26 @@ void enable_vc1_qvba(IMFAttributes& attributes, uint32_t quality) {
  * \param announce_to When set, the choice is also logged.
  */
 void set_color_space_media_types(IMFMediaType& media_type, size_t height, LOG_HANDLE* announce_to = nullptr) {
-	winrt::check_hresult(media_type.SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
+	THROW_IF_FAILED(media_type.SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
 
 	static constexpr auto is_4k{ [](size_t h) -> bool { return h >= 2160; } };
 	static constexpr auto is_sd{ [](size_t h) -> bool { return h < 720; } };
 
 	if (is_sd(height)) [[unlikely]] {
 		if (announce_to) announce_to->info(announce_to, L"Color space desires BT.601.");
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_SMPTE170M));
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT601));
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_SMPTE170M));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT601));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
 	} else if (is_4k(height)) {
 		if (announce_to) announce_to->info(announce_to, L"Color space desires BT.2020.");
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020));
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10));
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_2020));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_2020));
 	} else {
 		if (announce_to) announce_to->info(announce_to, L"Color space desires BT.709.");
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709));
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709));
-		winrt::check_hresult(media_type.SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709));
+		THROW_IF_FAILED(media_type.SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
 	}
 }
 
@@ -517,13 +517,13 @@ com_ptr<IMFMediaType> make_input_media_type(resolution size, frame_rate fps, boo
 
 	const auto [width, height] { size };
 	const auto [rate, scale] { fps };
-	winrt::check_hresult(input_video_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
-	winrt::check_hresult(input_video_media_type->SetGUID(MF_MT_SUBTYPE, get_suitable_input_video_format(is_accelerated)));
-	winrt::check_hresult(input_video_media_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
-	winrt::check_hresult(input_video_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, true));
-	winrt::check_hresult(MFSetAttributeSize(input_video_media_type.get(), MF_MT_FRAME_SIZE, width, height));
-	winrt::check_hresult(MFSetAttributeRatio(input_video_media_type.get(), MF_MT_FRAME_RATE, rate, scale));
-	winrt::check_hresult(MFSetAttributeRatio(input_video_media_type.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
+	THROW_IF_FAILED(input_video_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
+	THROW_IF_FAILED(input_video_media_type->SetGUID(MF_MT_SUBTYPE, get_suitable_input_video_format(is_accelerated)));
+	THROW_IF_FAILED(input_video_media_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
+	THROW_IF_FAILED(input_video_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, true));
+	THROW_IF_FAILED(MFSetAttributeSize(input_video_media_type.get(), MF_MT_FRAME_SIZE, width, height));
+	THROW_IF_FAILED(MFSetAttributeRatio(input_video_media_type.get(), MF_MT_FRAME_RATE, rate, scale));
+	THROW_IF_FAILED(MFSetAttributeRatio(input_video_media_type.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
 	set_color_space_media_types(*input_video_media_type, height);
 
 	return input_video_media_type;
@@ -538,18 +538,18 @@ com_ptr<IMFMediaType> make_input_media_type(resolution size, frame_rate fps, boo
 com_ptr<IMFMediaType> make_input_media_type(uint32_t channel_count, uint32_t sampling_rate, bool is_asf) {
 	com_ptr<IMFMediaType> input_audio_media_type{ make_media_type() };
 
-	winrt::check_hresult(input_audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
-	winrt::check_hresult(input_audio_media_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM));
-	winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
-	winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, sampling_rate));
-	winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, channel_count));
-	winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, true));
+	THROW_IF_FAILED(input_audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
+	THROW_IF_FAILED(input_audio_media_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM));
+	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
+	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, sampling_rate));
+	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, channel_count));
+	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, true));
 
 	if (is_asf) {
 		const uint32_t block_alignment{ get_pcm_block_alignment(channel_count) };
-		winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, block_alignment));
-		winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, block_alignment * sampling_rate));
-		winrt::check_hresult(input_audio_media_type->SetUINT32(MF_MT_AVG_BITRATE, sampling_rate * audio_bits_per_sample * channel_count));
+		THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, block_alignment));
+		THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, block_alignment * sampling_rate));
+		THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AVG_BITRATE, sampling_rate * audio_bits_per_sample * channel_count));
 	}
 
 	return input_audio_media_type;
@@ -589,14 +589,14 @@ stream_set make_input_media_types(
 void send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
 	const com_ptr<IMFSample> sample{ [&] {
 		com_ptr<IMFSample> temp{};
-		winrt::check_hresult(MFCreateSample(out_ptr(temp)));
-		winrt::check_hresult(temp->AddBuffer(data.buffer.get()));
-		winrt::check_hresult(temp->SetSampleTime(data.time.count()));
-		winrt::check_hresult(temp->SetSampleDuration(data.duration.count()));
+		THROW_IF_FAILED(MFCreateSample(out_ptr(temp)));
+		THROW_IF_FAILED(temp->AddBuffer(data.buffer.get()));
+		THROW_IF_FAILED(temp->SetSampleTime(data.time.count()));
+		THROW_IF_FAILED(temp->SetSampleDuration(data.duration.count()));
 		return temp;
 	}() };
 
-	winrt::check_hresult(sink_writer.WriteSample(data.index, sample.get()));
+	THROW_IF_FAILED(sink_writer.WriteSample(data.index, sample.get()));
 }
 
 /**
@@ -607,19 +607,19 @@ com_ptr<IMFAttributes> make_sink_writer_attributes(
 	bool is_accelerated, IMFSinkWriterCallback& callback, LOG_HANDLE& logger
 ) {
 	com_ptr<IMFAttributes> temp{};
-	winrt::check_hresult(MFCreateAttributes(out_ptr(temp), 4));
+	THROW_IF_FAILED(MFCreateAttributes(out_ptr(temp), 4));
 
 	// The callback makes Finalize asynchronous and reports stream
 	// errors; throttling is off because the video ring already gates
 	// reuse on the processed count.
-	winrt::check_hresult(temp->SetUnknown(MF_SINK_WRITER_ASYNC_CALLBACK, &callback));
-	winrt::check_hresult(temp->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, true));
+	THROW_IF_FAILED(temp->SetUnknown(MF_SINK_WRITER_ASYNC_CALLBACK, &callback));
+	THROW_IF_FAILED(temp->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, true));
 
 	if (is_accelerated) {
 		com_ptr<ID3D11Device> d3d_device{ make_d3d11_device() };
 		com_ptr<IMFDXGIDeviceManager> d3d_manager{ make_d3d_manager(*d3d_device, logger) };
-		winrt::check_hresult(temp->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true));
-		winrt::check_hresult(temp->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
+		THROW_IF_FAILED(temp->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true));
+		THROW_IF_FAILED(temp->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
 	}
 
 	return temp;
@@ -639,7 +639,7 @@ com_ptr<IMFSinkWriter> make_sink_writer(
 	};
 
 	com_ptr<IMFSinkWriter> sink_writer{};
-	winrt::check_hresult(
+	THROW_IF_FAILED(
 		MFCreateSinkWriterFromURL(
 			str_raw_ptr(output_name),
 			nullptr,
@@ -662,19 +662,19 @@ com_ptr<IMFMediaType> make_output_media_type(IMFMediaType& input_media_type, con
 	const auto [rate, scale] { get_fps(input_media_type) };
 
 	const com_ptr<IMFMediaType> temp{ make_media_type() };
-	winrt::check_hresult(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
-	winrt::check_hresult(temp->SetGUID(MF_MT_SUBTYPE, output_video_format));
-	winrt::check_hresult(MFSetAttributeSize(temp.get(), MF_MT_FRAME_SIZE, width, height));
-	winrt::check_hresult(MFSetAttributeRatio(temp.get(), MF_MT_FRAME_RATE, rate, scale));
-	winrt::check_hresult(temp->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
+	THROW_IF_FAILED(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
+	THROW_IF_FAILED(temp->SetGUID(MF_MT_SUBTYPE, output_video_format));
+	THROW_IF_FAILED(MFSetAttributeSize(temp.get(), MF_MT_FRAME_SIZE, width, height));
+	THROW_IF_FAILED(MFSetAttributeRatio(temp.get(), MF_MT_FRAME_RATE, rate, scale));
+	THROW_IF_FAILED(temp->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
 	set_color_space_media_types(*temp, height, &logger);
 
 	switch (get_fourcc(output_video_format)) {
 	[[likely]] case FCC('H264'):
-		winrt::check_hresult(temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High));
+		THROW_IF_FAILED(temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High));
 		break;
 	case FCC('HEVC'): {
-		winrt::check_hresult(temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8));
+		THROW_IF_FAILED(temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8));
 		const uint64_t picture_size{ static_cast<uint64_t>(width) * height };
 		const long double pixel_rate{ static_cast<long double>(picture_size) * rate / scale };
 		const eAVEncH265VLevel level{
@@ -682,12 +682,12 @@ com_ptr<IMFMediaType> make_output_media_type(IMFMediaType& input_media_type, con
 			picture_size > 8'912'896 or pixel_rate > 267'386'880.0L ? eAVEncH265VLevel6_1 :
 			eAVEncH265VLevel5_1
 		};
-		winrt::check_hresult(temp->SetUINT32(MF_MT_MPEG2_LEVEL, level));
+		THROW_IF_FAILED(temp->SetUINT32(MF_MT_MPEG2_LEVEL, level));
 	}
 		[[fallthrough]];
 	default:
 		// This key is always ignored, but necessary.
-		winrt::check_hresult(temp->SetUINT32(MF_MT_AVG_BITRATE, 12000000));
+		THROW_IF_FAILED(temp->SetUINT32(MF_MT_AVG_BITRATE, 12000000));
 		break;
 	}
 
@@ -703,7 +703,7 @@ uint32_t configure_output(
 	IMFMediaType& output_video_media_type
 ) {
 	unsigned long video_index{};
-	winrt::check_hresult(sink_writer.AddStream(&output_video_media_type, &video_index));
+	THROW_IF_FAILED(sink_writer.AddStream(&output_video_media_type, &video_index));
 
 	return video_index;
 }
@@ -719,12 +719,12 @@ com_ptr<IMFMediaType> make_output_media_type(
 ) {
 	const com_ptr<IMFMediaType> temp{ make_media_type() };
 
-	winrt::check_hresult(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
-	winrt::check_hresult(temp->SetGUID(MF_MT_SUBTYPE, is_asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
-	winrt::check_hresult(temp->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2)));
-	winrt::check_hresult(temp->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (3 + output_bit_rate) * 4000));
-	winrt::check_hresult(temp->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)));
-	winrt::check_hresult(temp->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
+	THROW_IF_FAILED(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
+	THROW_IF_FAILED(temp->SetGUID(MF_MT_SUBTYPE, is_asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
+	THROW_IF_FAILED(temp->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2)));
+	THROW_IF_FAILED(temp->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (3 + output_bit_rate) * 4000));
+	THROW_IF_FAILED(temp->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)));
+	THROW_IF_FAILED(temp->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
 
 	return temp;
 }
@@ -741,27 +741,27 @@ uint32_t configure_video_input(
 	IMFMediaType& input_video_media_type
 ) {
 	com_ptr<IMFAttributes> encoder_attributes{};
-	winrt::check_hresult(MFCreateAttributes(out_ptr(encoder_attributes), 5));
+	THROW_IF_FAILED(MFCreateAttributes(out_ptr(encoder_attributes), 5));
 
 	switch (get_fourcc(output_video_format)) {
 	default:
 	[[likely]] case FCC('H264'):
-		winrt::check_hresult(encoder_attributes->SetUINT32(CODECAPI_AVEncH264CABACEnable, true));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncH264CABACEnable, true));
 		[[fallthrough]];
 	case FCC('HEVC'):
-		winrt::check_hresult(encoder_attributes->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 2));
-		winrt::check_hresult(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality));
-		winrt::check_hresult(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonQuality, quality));
-		winrt::check_hresult(encoder_attributes->SetUINT32(CODECAPI_AVEncNumWorkerThreads, 0));
-		winrt::check_hresult(encoder_attributes->SetUINT32(CODECAPI_AVLowLatencyMode, false));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 2));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonQuality, quality));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncNumWorkerThreads, 0));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVLowLatencyMode, false));
 		break;
 	case FCC('WVC1'):
-		winrt::check_hresult(encoder_attributes->SetUINT32(MFPKEY_COMPRESSIONOPTIMIZATIONTYPE.fmtid, 1));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(MFPKEY_COMPRESSIONOPTIMIZATIONTYPE.fmtid, 1));
 		enable_vc1_qvba(*encoder_attributes, quality);
 		break;
 	}
 
-	winrt::check_hresult(sink_writer.SetInputMediaType(index, &input_video_media_type, encoder_attributes.get()));
+	THROW_IF_FAILED(sink_writer.SetInputMediaType(index, &input_video_media_type, encoder_attributes.get()));
 
 	return index;
 }
@@ -779,11 +779,11 @@ uint32_t configure_audio_input(
 	com_ptr<IMFAttributes> encoder_attributes{};
 
 	if (is_asf) {
-		winrt::check_hresult(MFCreateAttributes(out_ptr(encoder_attributes), 3));
+		THROW_IF_FAILED(MFCreateAttributes(out_ptr(encoder_attributes), 3));
 		enable_vc1_qvba(*encoder_attributes, quality);
 	}
 
-	winrt::check_hresult(sink_writer.SetInputMediaType(index, &input_audio_media_type, encoder_attributes.get()));
+	THROW_IF_FAILED(sink_writer.SetInputMediaType(index, &input_audio_media_type, encoder_attributes.get()));
 
 	return index;
 }
@@ -878,7 +878,7 @@ output_session make_session(
 
 	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_asf);
 
-	winrt::check_hresult(sink_writer->BeginWriting());
+	THROW_IF_FAILED(sink_writer->BeginWriting());
 
 	return { .sink_writer = move(sink_writer), .callback = move(callback), .streams = move(streams) };
 }
@@ -893,7 +893,7 @@ com_ptr<IMFMediaBuffer> make_media_buffer(
 	uint32_t minimal_alignment = MF_32_BYTE_ALIGNMENT
 ) {
 	com_ptr<IMFMediaBuffer> temp{};
-	winrt::check_hresult(MFCreateMediaBufferFromMediaType(
+	THROW_IF_FAILED(MFCreateMediaBufferFromMediaType(
 		&input_media_type,
 		duration.count(),
 		minimal_length,
@@ -953,8 +953,8 @@ void deinterleave_row(
  * planes with SIMD shuffles; otherwise MFCopyImage copies the
  * packed plane. Every plane extent is checked against the locked
  * buffer before writing.
- * \throws winrt::hresult_invalid_argument On a size mismatch.
- * \throws winrt::hresult_out_of_bounds When a plane would leave
+ * \throws invalid_argument On a size mismatch.
+ * \throws out_of_range When a plane would leave
  *         the locked buffer.
  */
 void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span pixels, bool is_nv12) {
@@ -965,13 +965,13 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	long stride{};
 	unsigned long buffer_size{};
 
-	winrt::check_hresult(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
-	auto defer{ scope_exit([&] { winrt::check_hresult(video_2d_buffer->Unlock2D()); }) };
+	THROW_IF_FAILED(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
+	auto defer{ scope_exit([&] { THROW_IF_FAILED(video_2d_buffer->Unlock2D()); }) };
 
 	const size_t w{ gsl::narrow<size_t>(request.video_resolution.width) };
 	const size_t h{ gsl::narrow<size_t>(request.video_resolution.height) };
 	if (w == 0 or h == 0 or pixels.size() != 2uz * w * h or (is_nv12 and (w % 2 != 0 or h % 2 != 0)))
-		throw winrt::hresult_invalid_argument{ L"Frame size does not match the format" };
+		throw invalid_argument{ "Frame size does not match the format" };
 
 	[[gsl::suppress("type.1", justification: "Buffer extent is checked by address arithmetic on the locked 2D buffer")]]
 	const intptr_t buffer_begin_addr{ reinterpret_cast<intptr_t>(buffer_begin) };
@@ -982,7 +982,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	// directly, so check every plane extent before handing over.
 	auto checked_plane_begin{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) -> unsigned char* {
 		if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
-			throw winrt::hresult_invalid_argument{ L"2D buffer stride is smaller than a row" };
+			throw invalid_argument{ "2D buffer stride is smaller than a row" };
 
 		[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before MFCopyImage or direct writes")]]
 		const intptr_t first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
@@ -990,7 +990,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		const intptr_t low{ first_row < last_row ? first_row : last_row };
 		const intptr_t high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
 		if (low < buffer_begin_addr or high > buffer_end_addr)
-			throw winrt::hresult_out_of_bounds{ L"2D buffer is smaller than the frame" };
+			throw out_of_range{ "2D buffer is smaller than the frame" };
 
 		[[gsl::suppress("type.1", justification: "Converting the checked plane address back to a byte pointer")]]
 		return reinterpret_cast<unsigned char*>(first_row);
@@ -998,11 +998,11 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 
 	auto copy_plane{ [&](byte_span src, size_t row_bytes, size_t rows, size_t dest_row_offset) -> void {
 		if (src.size() != row_bytes * rows)
-			throw winrt::hresult_invalid_argument{ L"Plane size does not match its dimensions" };
+			throw invalid_argument{ "Plane size does not match its dimensions" };
 
 		unsigned char* const dest{ checked_plane_begin(row_bytes, rows, dest_row_offset) };
 		[[gsl::suppress("type.1", justification: "MFCopyImage takes raw byte pointers; the extent was checked above")]]
-		winrt::check_hresult(MFCopyImage(
+		THROW_IF_FAILED(MFCopyImage(
 			dest,
 			stride,
 			reinterpret_cast<const unsigned char*>(src.data()),
@@ -1046,9 +1046,9 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 
 	// MSDN's a bald-faced liar and seriously values redundancy.
 	unsigned long contiguous_length{};
-	winrt::check_hresult(video_2d_buffer->GetContiguousLength(&contiguous_length));
+	THROW_IF_FAILED(video_2d_buffer->GetContiguousLength(&contiguous_length));
 
-	winrt::check_hresult(buffer.SetCurrentLength(contiguous_length));
+	THROW_IF_FAILED(buffer.SetCurrentLength(contiguous_length));
 }
 
 com_ptr<IMFSample> output_session::acquire_video_sample(const output_request& request, int32_t frame) {
@@ -1067,7 +1067,7 @@ com_ptr<IMFSample> output_session::acquire_video_sample(const output_request& re
 	if (video_samples.at(slot)) {
 		while (true) {
 			MF_SINK_WRITER_STATISTICS stats{ .cb = gsl::narrow<DWORD>(sizeof(stats)) };
-			winrt::check_hresult(sink_writer->GetStatistics(streams.video->index, &stats));
+			THROW_IF_FAILED(sink_writer->GetStatistics(streams.video->index, &stats));
 			if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(video_sample_frames.at(slot)))
 				break;
 			if (request.is_aborted()) return {};
@@ -1075,8 +1075,8 @@ com_ptr<IMFSample> output_session::acquire_video_sample(const output_request& re
 		}
 	} else {
 		com_ptr<IMFSample> sample{};
-		winrt::check_hresult(MFCreateSample(out_ptr(sample)));
-		winrt::check_hresult(sample->AddBuffer(
+		THROW_IF_FAILED(MFCreateSample(out_ptr(sample)));
+		THROW_IF_FAILED(sample->AddBuffer(
 			make_media_buffer(*streams.video->input_media_type, video_duration).get()
 		));
 		video_samples.at(slot) = move(sample);
@@ -1094,13 +1094,13 @@ bool output_session::write_video(const output_request& request, int32_t frame, b
 	if (not sample) return false;
 
 	com_ptr<IMFMediaBuffer> buffer{};
-	winrt::check_hresult(sample->GetBufferByIndex(0, out_ptr(buffer)));
+	THROW_IF_FAILED(sample->GetBufferByIndex(0, out_ptr(buffer)));
 	const byte_span yuy2{ request.video_frame(frame) };
 	copy_frame(request, *buffer, yuy2, is_accelerated);
 
-	winrt::check_hresult(sample->SetSampleTime((video_duration * frame).count()));
-	winrt::check_hresult(sample->SetSampleDuration(video_duration.count()));
-	winrt::check_hresult(sink_writer->WriteSample(streams.video->index, sample.get()));
+	THROW_IF_FAILED(sample->SetSampleTime((video_duration * frame).count()));
+	THROW_IF_FAILED(sample->SetSampleDuration(video_duration.count()));
+	THROW_IF_FAILED(sink_writer->WriteSample(streams.video->index, sample.get()));
 	return true;
 }
 
@@ -1112,18 +1112,18 @@ void copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 	unsigned long buffer_size{};
 
 	// Despite Lock2DSize, the 3rd arg set null, but MSDN says it's OK.
-	winrt::check_hresult(buffer.Lock(&buffer_begin, &buffer_size, nullptr));
+	THROW_IF_FAILED(buffer.Lock(&buffer_begin, &buffer_size, nullptr));
 	auto defer{ scope_exit([&] { buffer.Unlock(); }) };
 
 	if (buffer_size < pcm.size())
-		throw winrt::hresult_out_of_bounds{ L"Audio buffer is smaller than the sample" };
+		throw out_of_range{ "Audio buffer is smaller than the sample" };
 
 	const gsl::strict_not_null<unsigned char*> buffer_begin_not_null{ buffer_begin };
 	const writable_byte_span dest{ to_byte_span(buffer_begin_not_null, buffer_size) };
 
 	ranges::copy(pcm, dest.begin());
 
-	winrt::check_hresult(buffer.SetCurrentLength(gsl::narrow<unsigned long>(pcm.size())));
+	THROW_IF_FAILED(buffer.SetCurrentLength(gsl::narrow<unsigned long>(pcm.size())));
 }
 
 /**
@@ -1190,11 +1190,11 @@ bool output_session::write_audio(
 }
 
 void output_session::end_video_segment() {
-	winrt::check_hresult(sink_writer->NotifyEndOfSegment(streams.video->index));
+	THROW_IF_FAILED(sink_writer->NotifyEndOfSegment(streams.video->index));
 }
 
 void output_session::end_audio_segment() {
-	winrt::check_hresult(sink_writer->NotifyEndOfSegment(streams.audio->index));
+	THROW_IF_FAILED(sink_writer->NotifyEndOfSegment(streams.audio->index));
 }
 
 HRESULT output_session::finalize() {
@@ -1223,7 +1223,7 @@ void output_session::abort(LOG_HANDLE& logger) noexcept {
  */
 [[nodiscard("MFShutdown() couldn't be called.")]]
 inline auto MFStartup(unsigned long flags = MFSTARTUP_FULL) {
-	winrt::check_hresult(::MFStartup(MF_VERSION, flags));
+	THROW_IF_FAILED(::MFStartup(MF_VERSION, flags));
 	return unique_call<decltype(&::MFShutdown), ::MFShutdown>{};
 }
 
@@ -1332,13 +1332,10 @@ bool output_file(
 			}
 		}
 		return true;
-	} catch (const winrt::hresult_error& failed) {
+	} catch (const ResultException& failed) {
 		try {
-			logger.error(&logger, format(
-				L"{} (0x{:08X})",
-				failed.message().data(),
-				bit_cast<uint32_t>(failed.code().value)
-			).data());
+			// what() carries the error code and the throw location.
+			logger.error(&logger, winrt::to_hstring(failed.what()).c_str());
 		} catch (...) {}
 		return false;
 	} catch (const std::exception& failed) {
