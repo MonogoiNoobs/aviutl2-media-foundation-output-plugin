@@ -1202,7 +1202,7 @@ HRESULT output_session::finalize() {
 	if (FAILED(hr)) return hr;
 
 	// With a callback set, Finalize completes asynchronously.
-	WaitForSingleObject(callback->finalized.get(), INFINITE);
+	callback->finalized.wait();
 	return callback->finalize_status.load();
 }
 
