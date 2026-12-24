@@ -32,6 +32,7 @@ module;
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
 #pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/com.h>
+#include <wil/resource.h>
 #include <wil/stl.h>
 #pragma warning(pop)
 
@@ -174,6 +175,52 @@ struct output_request {
 };
 
 /**
+ * \brief Sink-writer callback: reports asynchronous errors and
+ * signals when the asynchronous Finalize completes.
+ *
+ * Methods run on sink-writer threads, so the shared state is an
+ * event plus an atomic status. OnMarker is unused for now.
+ */
+// Both interfaces are listed because winrt::implements answers
+// QueryInterface only for the listed ones, and the sink writer
+// asks for the base callback interface.
+struct sink_writer_callback
+	: winrt::implements<sink_writer_callback, IMFSinkWriterCallback2, IMFSinkWriterCallback> {
+	LOG_HANDLE* logger;
+	unique_event finalized{ EventOptions::ManualReset };
+	atomic<HRESULT> finalize_status{ E_FAIL };
+
+	explicit sink_writer_callback(LOG_HANDLE& logger) : logger{ &logger } {}
+
+	HRESULT __stdcall OnFinalize(HRESULT status) noexcept override {
+		finalize_status.store(status);
+		finalized.SetEvent();
+		return S_OK;
+	}
+
+	HRESULT __stdcall OnMarker(unsigned long, void*) noexcept override {
+		return S_OK;
+	}
+
+	HRESULT __stdcall OnStreamError(unsigned long stream_index, HRESULT status) noexcept override {
+		try {
+			logger->error(logger, format(
+				L"Sink writer stream {} failed asynchronously. (0x{:08X})",
+				stream_index, bit_cast<uint32_t>(status)
+			).data());
+		} catch (...) {
+			// A callback must not throw across the COM boundary.
+		}
+		return S_OK;
+	}
+
+	HRESULT __stdcall OnTransformChange() noexcept override {
+		logger->info(logger, L"Sink writer changed its transform chain.");
+		return S_OK;
+	}
+};
+
+/**
  * \brief One output run: a begun sink writer and its configured streams.
  *
  * Finalize stays an explicit call because its failure has to be
@@ -182,6 +229,7 @@ struct output_request {
  */
 struct output_session {
 	com_ptr<IMFSinkWriter> sink_writer;
+	winrt::com_ptr<sink_writer_callback> callback;
 	stream_set streams;
 	vector<com_ptr<IMFSample>> video_samples;
 	vector<int64_t> video_sample_frames;
@@ -553,9 +601,17 @@ void send_sample(IMFSinkWriter& sink_writer, sample_buffer data) {
  * \brief Builds sink-writer attributes, wiring the D3D manager when
  * hardware acceleration is on.
  */
-com_ptr<IMFAttributes> make_sink_writer_attributes(bool is_accelerated, LOG_HANDLE& logger) {
+com_ptr<IMFAttributes> make_sink_writer_attributes(
+	bool is_accelerated, IMFSinkWriterCallback& callback, LOG_HANDLE& logger
+) {
 	com_ptr<IMFAttributes> temp{};
 	winrt::check_hresult(MFCreateAttributes(out_ptr(temp), 4));
+
+	// The callback makes Finalize asynchronous and reports stream
+	// errors; throttling is off because the video ring already gates
+	// reuse on the processed count.
+	winrt::check_hresult(temp->SetUnknown(MF_SINK_WRITER_ASYNC_CALLBACK, &callback));
+	winrt::check_hresult(temp->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, true));
 
 	if (is_accelerated) {
 		com_ptr<ID3D11Device> d3d_device{ make_d3d11_device() };
@@ -573,9 +629,12 @@ com_ptr<IMFAttributes> make_sink_writer_attributes(bool is_accelerated, LOG_HAND
 com_ptr<IMFSinkWriter> make_sink_writer(
 	zwstring_view output_name,
 	bool is_accelerated,
+	IMFSinkWriterCallback& callback,
 	LOG_HANDLE& logger
 ) {
-	const com_ptr<IMFAttributes> sink_writer_attributes{ make_sink_writer_attributes(is_accelerated, logger) };
+	const com_ptr<IMFAttributes> sink_writer_attributes{
+		make_sink_writer_attributes(is_accelerated, callback, logger)
+	};
 
 	com_ptr<IMFSinkWriter> sink_writer{};
 	winrt::check_hresult(
@@ -807,13 +866,19 @@ output_session make_session(
 	if (streams.audio.has_value())
 		output_audio_media_type = make_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf);
 
-	com_ptr<IMFSinkWriter> sink_writer{ make_sink_writer(request.savefile.c_str(), configuration.is_accelerated, logger) };
+	winrt::com_ptr<sink_writer_callback> callback{ winrt::make_self<sink_writer_callback>(logger) };
+	com_ptr<IMFSinkWriter> sink_writer{
+		make_sink_writer(
+			request.savefile.c_str(), configuration.is_accelerated,
+			*callback.as<IMFSinkWriterCallback>(), logger
+		)
+	};
 
 	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_asf);
 
 	winrt::check_hresult(sink_writer->BeginWriting());
 
-	return { .sink_writer = move(sink_writer), .streams = move(streams) };
+	return { .sink_writer = move(sink_writer), .callback = move(callback), .streams = move(streams) };
 }
 
 /**
@@ -1131,13 +1196,18 @@ void output_session::end_audio_segment() {
 }
 
 HRESULT output_session::finalize() {
-	return sink_writer->Finalize();
+	const HRESULT hr{ sink_writer->Finalize() };
+	if (FAILED(hr)) return hr;
+
+	// With a callback set, Finalize completes asynchronously.
+	WaitForSingleObject(callback->finalized.get(), INFINITE);
+	return callback->finalize_status.load();
 }
 
 void output_session::abort(LOG_HANDLE& logger) noexcept {
 	try {
 		logger.info(&logger, L"Aborting...");
-		const HRESULT hr{ sink_writer->Finalize() };
+		const HRESULT hr{ finalize() };
 		if (FAILED(hr)) {
 			logger.error(&logger, format(L"Finalize failed. (0x{:08X})", bit_cast<uint32_t>(hr)).data());
 		}
