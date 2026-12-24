@@ -188,11 +188,11 @@ struct output_session {
 	mf_time video_duration{};
 
 	/**
-	 * \brief Borrows a reusable video sample for the given frame.
-	 * \return The sample, or nullptr when the host reports an abort
-	 * while waiting for a slot to become reusable.
+	 * \brief Acquires a reusable video sample for the given frame.
+	 * \return The sample, or an empty com_ptr when the host reports
+	 * an abort while waiting for a slot to become reusable.
 	 */
-	com_ptr<IMFSample>* acquire_video_sample(const output_request& request, int32_t frame);
+	com_ptr<IMFSample> acquire_video_sample(const output_request& request, int32_t frame);
 
 	/**
 	 * \brief Encodes one video frame at its timestamp.
@@ -984,7 +984,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	winrt::check_hresult(buffer.SetCurrentLength(contiguous_length));
 }
 
-com_ptr<IMFSample>* output_session::acquire_video_sample(const output_request& request, int32_t frame) {
+com_ptr<IMFSample> output_session::acquire_video_sample(const output_request& request, int32_t frame) {
 	// Reuse a bounded ring of samples and their frame buffers.
 	// Allocating a fresh buffer per frame grows the process heap
 	// without bound, and samples from IMFVideoSampleAllocatorEx never
@@ -1003,7 +1003,7 @@ com_ptr<IMFSample>* output_session::acquire_video_sample(const output_request& r
 			winrt::check_hresult(sink_writer->GetStatistics(streams.video->index, &stats));
 			if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(video_sample_frames.at(slot)))
 				break;
-			if (request.is_aborted()) return nullptr;
+			if (request.is_aborted()) return {};
 			this_thread::sleep_for(1ms);
 		}
 	} else {
@@ -1015,7 +1015,7 @@ com_ptr<IMFSample>* output_session::acquire_video_sample(const output_request& r
 		video_samples.at(slot) = move(sample);
 	}
 	video_sample_frames.at(slot) = frame;
-	return addressof(video_samples.at(slot));
+	return video_samples.at(slot);
 }
 
 bool output_session::write_video(const output_request& request, int32_t frame, bool is_accelerated) {
@@ -1023,9 +1023,8 @@ bool output_session::write_video(const output_request& request, int32_t frame, b
 
 	request.report_video_progress(frame);
 
-	const com_ptr<IMFSample>* const acquired{ acquire_video_sample(request, frame) };
-	if (not acquired) return false;
-	const com_ptr<IMFSample>& sample{ *acquired };
+	const com_ptr<IMFSample> sample{ acquire_video_sample(request, frame) };
+	if (not sample) return false;
 
 	com_ptr<IMFMediaBuffer> buffer{};
 	winrt::check_hresult(sample->GetBufferByIndex(0, out_ptr(buffer)));
