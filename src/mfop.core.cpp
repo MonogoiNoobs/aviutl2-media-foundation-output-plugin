@@ -188,6 +188,13 @@ struct output_session {
 	mf_time video_duration{};
 
 	/**
+	 * \brief Borrows a reusable video sample for the given frame.
+	 * \return The sample, or nullptr when the host reports an abort
+	 * while waiting for a slot to become reusable.
+	 */
+	com_ptr<IMFSample>* acquire_video_sample(const output_request& request, int32_t frame);
+
+	/**
 	 * \brief Encodes one video frame at its timestamp.
 	 * \return False when the host reports an abort.
 	 */
@@ -830,6 +837,49 @@ com_ptr<IMFMediaBuffer> make_media_buffer(
 }
 
 /**
+ * \brief Deinterleaves one YUY2 row into a plane row.
+ *
+ * Takes the bytes at \p offset (0 for Y, 1 for UV) from each pixel.
+ * The auto-vectorizer refuses the strided access (reason 1203), so
+ * shuffle explicitly: two 16-byte loads hold 16 pixels, and PSHUFB
+ * gathers the wanted bytes into the low half of each.
+ */
+void deinterleave_row(
+	gsl::strict_not_null<const unsigned char* __restrict> src_row,
+	gsl::strict_not_null<unsigned char* __restrict> dest_row,
+	size_t width,
+	size_t offset
+) {
+	const __m128i mask{ _mm_setr_epi8(
+		gsl::narrow<char>(offset + 0), gsl::narrow<char>(offset + 2),
+		gsl::narrow<char>(offset + 4), gsl::narrow<char>(offset + 6),
+		gsl::narrow<char>(offset + 8), gsl::narrow<char>(offset + 10),
+		gsl::narrow<char>(offset + 12), gsl::narrow<char>(offset + 14),
+		-1, -1, -1, -1, -1, -1, -1, -1
+	) };
+
+	size_t x{};
+	for (; x + 16 <= width; x += 16) {
+		[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
+		[[gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
+		const __m128i first{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x)) };
+		[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
+		[[gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
+		const __m128i second{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x + 16)) };
+		const __m128i packed{ _mm_unpacklo_epi64(
+			_mm_shuffle_epi8(first, mask),
+			_mm_shuffle_epi8(second, mask)
+		) };
+		[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
+		[[gsl::suppress("type.1", justification: "SIMD store reinterprets the destination row as a vector")]]
+		_mm_storeu_si128(reinterpret_cast<__m128i*>(dest_row.get() + x), packed);
+	}
+	for (; x < width; ++x)
+		[[gsl::suppress("bounds.1", justification: "Scalar tail of the deinterleave, bounded by the width")]]
+		dest_row.get()[x] = src_row.get()[2 * x + offset];
+}
+
+/**
  * \brief Copies one YUY2 frame into the locked 2D buffer.
  *
  * For NV12 the frame is deinterleaved straight into the Y and UV
@@ -901,48 +951,14 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		[[gsl::suppress("type.1", justification: "YUY2 pixels are accessed as bytes for deinterleaving")]]
 		const unsigned char* const __restrict src{ reinterpret_cast<const unsigned char*>(pixels.data()) };
 
-		// Deinterleave one YUY2 row into a plane row, taking the bytes
-		// at the given offset (0 for Y, 1 for UV). The auto-vectorizer
-		// refuses the strided access (reason 1203), so shuffle
-		// explicitly: two 16-byte loads hold 16 pixels, and PSHUFB
-		// gathers the wanted bytes into the low half of each.
-		auto convert_row{ [w](gsl::strict_not_null<const unsigned char* __restrict> src_row, gsl::strict_not_null<unsigned char* __restrict> dest_row, size_t offset) -> void {
-			const __m128i mask{ _mm_setr_epi8(
-				gsl::narrow<char>(offset + 0), gsl::narrow<char>(offset + 2),
-				gsl::narrow<char>(offset + 4), gsl::narrow<char>(offset + 6),
-				gsl::narrow<char>(offset + 8), gsl::narrow<char>(offset + 10),
-				gsl::narrow<char>(offset + 12), gsl::narrow<char>(offset + 14),
-				-1, -1, -1, -1, -1, -1, -1, -1
-			) };
-
-			size_t x{};
-			for (; x + 16 <= w; x += 16) {
-				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
-				[[gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
-				const __m128i first{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x)) };
-				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
-				[[gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
-				const __m128i second{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x + 16)) };
-				const __m128i packed{ _mm_unpacklo_epi64(
-					_mm_shuffle_epi8(first, mask),
-					_mm_shuffle_epi8(second, mask)
-				) };
-				[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
-				[[gsl::suppress("type.1", justification: "SIMD store reinterprets the destination row as a vector")]]
-				_mm_storeu_si128(reinterpret_cast<__m128i*>(dest_row.get() + x), packed);
-			}
-			for (; x < w; ++x)
-				[[gsl::suppress("bounds.1", justification: "Scalar tail of the deinterleave, bounded by the width")]]
-				dest_row.get()[x] = src_row.get()[2 * x + offset];
-		} };
-
 		// Y plane: every other byte of the YUY2 frame.
 		unsigned char* const __restrict y_plane{ checked_plane_begin(w, h, 0) };
 		for (size_t y = 0; y < h; ++y)
 			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
-			convert_row(
+			deinterleave_row(
 				gsl::make_strict_not_null<const unsigned char* __restrict>(src + y * 2 * w),
 				gsl::make_strict_not_null<unsigned char* __restrict>(y_plane + gsl::narrow<ptrdiff_t>(y) * stride),
+				w,
 				0
 			);
 
@@ -951,9 +967,10 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		unsigned char* const __restrict uv_plane{ checked_plane_begin(w, h / 2, h) };
 		for (size_t y = 0; y < h / 2; ++y)
 			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
-			convert_row(
+			deinterleave_row(
 				gsl::make_strict_not_null<const unsigned char* __restrict>(src + 2 * y * 2 * w),
 				gsl::make_strict_not_null<unsigned char* __restrict>(uv_plane + gsl::narrow<ptrdiff_t>(y) * stride),
+				w,
 				1
 			);
 	} else {
@@ -967,11 +984,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	winrt::check_hresult(buffer.SetCurrentLength(contiguous_length));
 }
 
-bool output_session::write_video(const output_request& request, int32_t frame, bool is_accelerated) {
-	if (request.is_aborted()) return false;
-
-	request.report_video_progress(frame);
-
+com_ptr<IMFSample>* output_session::acquire_video_sample(const output_request& request, int32_t frame) {
 	// Reuse a bounded ring of samples and their frame buffers.
 	// Allocating a fresh buffer per frame grows the process heap
 	// without bound, and samples from IMFVideoSampleAllocatorEx never
@@ -984,13 +997,13 @@ bool output_session::write_video(const output_request& request, int32_t frame, b
 		video_sample_frames.assign(ring_size, -1);
 	}
 	const size_t slot{ gsl::narrow<size_t>(frame) % ring_size };
-	if (video_samples[slot]) {
+	if (video_samples.at(slot)) {
 		while (true) {
 			MF_SINK_WRITER_STATISTICS stats{ .cb = gsl::narrow<DWORD>(sizeof(stats)) };
 			winrt::check_hresult(sink_writer->GetStatistics(streams.video->index, &stats));
-			if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(video_sample_frames[slot]))
+			if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(video_sample_frames.at(slot)))
 				break;
-			if (request.is_aborted()) return false;
+			if (request.is_aborted()) return nullptr;
 			this_thread::sleep_for(1ms);
 		}
 	} else {
@@ -999,10 +1012,20 @@ bool output_session::write_video(const output_request& request, int32_t frame, b
 		winrt::check_hresult(sample->AddBuffer(
 			make_media_buffer(*streams.video->input_media_type, video_duration).get()
 		));
-		video_samples[slot] = move(sample);
+		video_samples.at(slot) = move(sample);
 	}
-	video_sample_frames[slot] = frame;
-	com_ptr<IMFSample>& sample{ video_samples[slot] };
+	video_sample_frames.at(slot) = frame;
+	return addressof(video_samples.at(slot));
+}
+
+bool output_session::write_video(const output_request& request, int32_t frame, bool is_accelerated) {
+	if (request.is_aborted()) return false;
+
+	request.report_video_progress(frame);
+
+	const com_ptr<IMFSample>* const acquired{ acquire_video_sample(request, frame) };
+	if (not acquired) return false;
+	const com_ptr<IMFSample>& sample{ *acquired };
 
 	com_ptr<IMFMediaBuffer> buffer{};
 	winrt::check_hresult(sample->GetBufferByIndex(0, out_ptr(buffer)));
