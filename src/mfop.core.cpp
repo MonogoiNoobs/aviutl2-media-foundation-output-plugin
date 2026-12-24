@@ -183,6 +183,8 @@ struct output_request {
 struct output_session {
 	com_ptr<IMFSinkWriter> sink_writer;
 	stream_set streams;
+	vector<com_ptr<IMFSample>> video_samples;
+	vector<int64_t> video_sample_frames;
 	mf_time video_duration{};
 
 	/**
@@ -965,32 +967,51 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	winrt::check_hresult(buffer.SetCurrentLength(contiguous_length));
 }
 
-/**
- * \brief Fetches, converts, and writes the video frame \p f.
- * \return False when the host reports an abort.
- */
-bool write_sample(
-	const output_request& request,
-	IMFSinkWriter& sink_writer,
-	int32_t f,
-	const stream& stream,
-	bool is_accelerated,
-	mf_time time_stamp
-) {
+bool output_session::write_video(const output_request& request, int32_t frame, bool is_accelerated) {
 	if (request.is_aborted()) return false;
 
-	request.report_video_progress(f);
+	request.report_video_progress(frame);
 
-	com_ptr<IMFMediaBuffer> buffer{ make_media_buffer(*stream.input_media_type, time_stamp) };
+	// Reuse a bounded ring of samples and their frame buffers.
+	// Allocating a fresh buffer per frame grows the process heap
+	// without bound, and samples from IMFVideoSampleAllocatorEx never
+	// return to its pool in this pipeline. A slot is reused only after
+	// the sink writer reports that frame as processed, so the encoder
+	// is done reading it.
+	constexpr size_t ring_size{ 64 };
+	if (video_samples.empty()) {
+		video_samples.resize(ring_size);
+		video_sample_frames.assign(ring_size, -1);
+	}
+	const size_t slot{ gsl::narrow<size_t>(frame) % ring_size };
+	if (video_samples[slot]) {
+		while (true) {
+			MF_SINK_WRITER_STATISTICS stats{ .cb = gsl::narrow<DWORD>(sizeof(stats)) };
+			winrt::check_hresult(sink_writer->GetStatistics(streams.video->index, &stats));
+			if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(video_sample_frames[slot]))
+				break;
+			if (request.is_aborted()) return false;
+			this_thread::sleep_for(1ms);
+		}
+	} else {
+		com_ptr<IMFSample> sample{};
+		winrt::check_hresult(MFCreateSample(out_ptr(sample)));
+		winrt::check_hresult(sample->AddBuffer(
+			make_media_buffer(*streams.video->input_media_type, video_duration).get()
+		));
+		video_samples[slot] = move(sample);
+	}
+	video_sample_frames[slot] = frame;
+	com_ptr<IMFSample>& sample{ video_samples[slot] };
 
-	const byte_span yuy2{ request.video_frame(f) };
+	com_ptr<IMFMediaBuffer> buffer{};
+	winrt::check_hresult(sample->GetBufferByIndex(0, out_ptr(buffer)));
+	const byte_span yuy2{ request.video_frame(frame) };
 	copy_frame(request, *buffer, yuy2, is_accelerated);
 
-	send_sample(
-		sink_writer,
-		{ stream.index, move(buffer), time_stamp * f, time_stamp }
-	);
-
+	winrt::check_hresult(sample->SetSampleTime((video_duration * frame).count()));
+	winrt::check_hresult(sample->SetSampleDuration(video_duration.count()));
+	winrt::check_hresult(sink_writer->WriteSample(streams.video->index, sample.get()));
 	return true;
 }
 
@@ -1053,10 +1074,6 @@ bool write_sample(
 	);
 
 	return true;
-}
-
-bool output_session::write_video(const output_request& request, int32_t frame, bool is_accelerated) {
-	return write_sample(request, *sink_writer, frame, *streams.video, is_accelerated, video_duration);
 }
 
 bool output_session::write_audio(const output_request& request, int32_t sample, bool report_progress) {
