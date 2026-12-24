@@ -204,7 +204,7 @@ struct output_session {
 	 * \brief Encodes the audio starting at the given sample position.
 	 * \return False when the host reports an abort.
 	 */
-	bool write_audio(const output_request& request, int32_t sample, bool report_progress);
+	bool write_audio(const output_request& request, int32_t sample, bool report_progress, LOG_HANDLE& logger);
 
 	void end_video_segment();
 	void end_audio_segment();
@@ -1070,16 +1070,34 @@ bool write_sample(
 	IMFSinkWriter& sink_writer,
 	int32_t n,
 	const stream& stream,
-	bool report_progress
+	bool report_progress,
+	LOG_HANDLE& logger
 ) {
 	if (request.is_aborted()) return false;
 
 	if (report_progress) request.report_audio_progress(n);
 
 	const byte_span audio_data{ request.audio_samples(n) };
-	if (audio_data.empty()) return true;
+	if (audio_data.empty()) {
+		// Empty is expected only at the end; anywhere else it leaves a
+		// silent gap in the stream, which SendStreamTick exists for.
+		logger.warn(&logger, format(
+			L"Audio gap: no samples at {} of {}.", n, request.audio_sample_count
+		).data());
+		return true;
+	}
 
 	const size_t actual_samples{ audio_data.size() / get_pcm_block_alignment(request.audio_channels) };
+	const int32_t expected_samples{ min<int32_t>(
+		gsl::narrow<int32_t>(request.audio_rate), request.audio_sample_count - n
+	) };
+	if (actual_samples < gsl::narrow<size_t>(expected_samples)) {
+		logger.warn(&logger, format(
+			L"Audio gap: {} of {} samples at {} of {}.",
+			actual_samples, expected_samples, n, request.audio_sample_count
+		).data());
+	}
+
 	const mf_time sample_duration{ 10'000'000LL * gsl::narrow<int64_t>(actual_samples) / request.audio_rate };
 	const mf_time sample_time{ 10'000'000LL * n / request.audio_rate };
 
@@ -1099,8 +1117,10 @@ bool write_sample(
 	return true;
 }
 
-bool output_session::write_audio(const output_request& request, int32_t sample, bool report_progress) {
-	return write_sample(request, *sink_writer, sample, *streams.audio, report_progress);
+bool output_session::write_audio(
+	const output_request& request, int32_t sample, bool report_progress, LOG_HANDLE& logger
+) {
+	return write_sample(request, *sink_writer, sample, *streams.audio, report_progress, logger);
 }
 
 void output_session::end_video_segment() {
@@ -1123,7 +1143,7 @@ void output_session::abort(LOG_HANDLE& logger) noexcept {
 			logger.error(&logger, format(L"Finalize failed. (0x{:08X})", bit_cast<uint32_t>(hr)).data());
 		}
 	} catch (...) {
-		// Finalize runs from a scope guard; it must not throw.
+		// abort() runs from a scope guard; it must not throw.
 	}
 }
 
@@ -1212,7 +1232,7 @@ bool output_file(
 					return false;
 				++frame;
 			} else if (session.streams.audio.has_value()) {
-				if (not session.write_audio(request, sample, not session.streams.video.has_value()))
+				if (not session.write_audio(request, sample, not session.streams.video.has_value(), logger))
 					return false;
 				sample += gsl::narrow<int32_t>(request.audio_rate);
 			}
