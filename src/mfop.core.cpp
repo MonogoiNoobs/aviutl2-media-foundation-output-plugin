@@ -179,7 +179,9 @@ struct output_request {
  * signals when the asynchronous Finalize completes.
  *
  * Methods run on sink-writer threads, so the shared state is an
- * event plus an atomic status. OnMarker is unused for now.
+ * event plus an atomic status. OnMarker is unused: marker
+ * consumption lags the encoder's processed count enough to stall
+ * the video ring, so reuse is gated on GetStatistics instead.
  */
 // Both interfaces are listed because winrt::implements answers
 // QueryInterface only for the listed ones, and the sink writer
