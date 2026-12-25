@@ -269,7 +269,7 @@ struct sample_ring {
 					.cb = gsl::narrow<DWORD>(sizeof(stats))
 				};
 				THROW_IF_FAILED(sink_writer.GetStatistics(stream_index, &stats));
-				if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(ordinals.at(slot)))
+				if (cmp_greater(stats.qwNumSamplesProcessed, ordinals.at(slot)))
 					break;
 				if (request.is_aborted()) return {};
 				this_thread::sleep_for(1ms);
@@ -1012,7 +1012,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	// the stride is positive; bottom-up layouts are RGB territory.
 	using plane_view = mdspan<unsigned char, dextents<size_t, 2>, layout_stride>;
 	auto checked_plane{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) -> plane_view {
-		if (signbit(stride) or gsl::narrow<size_t>(stride) < row_bytes)
+		if (cmp_less(stride, row_bytes))
 			throw invalid_argument{ "2D buffer stride is not a positive row stride" };
 
 		[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before direct writes")]]
@@ -1039,7 +1039,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		const mdspan<const unsigned char, dextents<size_t, 2>> src_view{
 			src.data(), rows, row_bytes
 		};
-		for (size_t y = 0; y < rows; ++y)
+		for (const size_t y : views::iota(0uz, rows))
 			ranges::copy(
 				gsl::span{ &src_view[y, 0], row_bytes },
 				&dest[y, 0]
@@ -1055,7 +1055,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 
 		// Y plane: every other byte of the YUY2 frame.
 		const plane_view y_plane{ checked_plane(w, h, 0) };
-		for (size_t y = 0; y < h; ++y)
+		for (const size_t y : views::iota(0uz, h))
 			deinterleave_row(
 				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[y, 0]),
 				gsl::make_strict_not_null<unsigned char* __restrict>(&y_plane[y, 0]),
@@ -1066,7 +1066,7 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 		// UV plane: the remaining bytes of the even rows, interleaved
 		// U/V, which is exactly the odd bytes in order.
 		const plane_view uv_plane{ checked_plane(w, h / 2, h) };
-		for (size_t y = 0; y < h / 2; ++y)
+		for (const size_t y : views::iota(0uz, h / 2))
 			deinterleave_row(
 				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[2 * y, 0]),
 				gsl::make_strict_not_null<unsigned char* __restrict>(&uv_plane[y, 0]),
