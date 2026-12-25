@@ -194,17 +194,17 @@ struct sink_writer_callback
 
 	explicit sink_writer_callback(LOG_HANDLE& logger) : logger{ &logger } {}
 
-	HRESULT __stdcall OnFinalize(HRESULT status) noexcept override {
+	HRESULT __stdcall OnFinalize(HRESULT status) noexcept override final {
 		finalize_status.store(status);
 		finalized.SetEvent();
 		return S_OK;
 	}
 
-	HRESULT __stdcall OnMarker(unsigned long, void*) noexcept override {
+	HRESULT __stdcall OnMarker(unsigned long, void*) noexcept override final {
 		return S_OK;
 	}
 
-	HRESULT __stdcall OnStreamError(unsigned long stream_index, HRESULT status) noexcept override {
+	HRESULT __stdcall OnStreamError(unsigned long stream_index, HRESULT status) noexcept override final {
 		try {
 			logger->error(logger, format(
 				L"Sink writer stream {} failed asynchronously. (0x{:08X})",
@@ -216,7 +216,7 @@ struct sink_writer_callback
 		return S_OK;
 	}
 
-	HRESULT __stdcall OnTransformChange() noexcept override {
+	HRESULT __stdcall OnTransformChange() noexcept override final {
 		logger->info(logger, L"Sink writer changed its transform chain.");
 		return S_OK;
 	}
