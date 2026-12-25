@@ -96,6 +96,8 @@
     <ClCompile Include="mfop.configure.cpp" />
     <ClCompile Include="mfop.configure.ixx" />
     <ClCompile Include="mfop.core.cpp" />
+    <ClCompile Include="mfop.frame_conversion.cpp" />
+    <ClCompile Include="mfop.frame_conversion.ixx" />
     <ClCompile Include="mfop.mp4_fast_start.cpp" />
     <ClCompile Include="mfop.mp4_fast_start.ixx" />
     <ClCompile Include="mfop.core.ixx" />

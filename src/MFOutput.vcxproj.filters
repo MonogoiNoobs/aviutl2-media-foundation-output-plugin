@@ -38,6 +38,12 @@
     <ClCompile Include="mfop.core.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
+    <ClCompile Include="mfop.frame_conversion.cpp">
+      <Filter>ソース ファイル</Filter>
+    </ClCompile>
+    <ClCompile Include="mfop.frame_conversion.ixx">
+      <Filter>モジュール ファイル</Filter>
+    </ClCompile>
     <ClCompile Include="mfop.configure.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
