@@ -14,16 +14,12 @@ module;
 #pragma warning(pop)
 
 #define NOMINMAX
-#include <codecapi.h>
-#include <d3d11.h>
+#include <Windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
-#include <wmcodecdsp.h>
 
 #include <gsl/narrow>
-#include <gsl/pointers>
-#include <gsl/span>
 
 #include "aviutl2_sdk/logger2.h"
 #include "aviutl2_sdk/output2.h"
@@ -33,14 +29,13 @@ module;
 #pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/com.h>
 #include <wil/resource.h>
-#include <wil/stl.h>
+#include <wil/result_macros.h>
 #pragma warning(pop)
 
 #define WINRT_LEAN_AND_MEAN
 #include <winrt/base.h>
 
 #include <chrono>
-#include <ranges>
 
 #pragma comment(lib, "Mfplat")
 #pragma comment(lib, "Mfreadwrite")
@@ -159,16 +154,16 @@ struct output_request {
  * consumption lags the encoder's processed count enough to stall
  * the video ring, so reuse is gated on GetStatistics instead.
  */
-// Both interfaces are listed because winrt::implements answers
-// QueryInterface only for the listed ones, and the sink writer
-// asks for the base callback interface.
+ // Both interfaces are listed because winrt::implements answers
+ // QueryInterface only for the listed ones, and the sink writer
+ // asks for the base callback interface.
 struct sink_writer_callback
 	: winrt::implements<sink_writer_callback, IMFSinkWriterCallback2, IMFSinkWriterCallback> {
 	LOG_HANDLE* logger;
 	unique_event finalized{ EventOptions::ManualReset };
 	atomic<HRESULT> finalize_status{ E_FAIL };
 
-	explicit sink_writer_callback(LOG_HANDLE& logger) : logger{ &logger } {}
+	explicit sink_writer_callback(LOG_HANDLE& logger): logger{ &logger } {}
 
 	HRESULT __stdcall OnFinalize(HRESULT status) noexcept override final {
 		finalize_status.store(status);
@@ -228,12 +223,12 @@ struct sample_ring {
 	 */
 	template<typename MakeBuffer>
 		requires invocable<MakeBuffer>
-			&& convertible_to<invoke_result_t<MakeBuffer>, com_ptr<IMFMediaBuffer>>
-	com_ptr<IMFSample> acquire(
-		IMFSinkWriter& sink_writer, uint32_t stream_index,
-		const output_request& request, int64_t ordinal,
-		MakeBuffer&& make_buffer
-	) {
+	&& convertible_to<invoke_result_t<MakeBuffer>, com_ptr<IMFMediaBuffer>>
+		com_ptr<IMFSample> acquire(
+			IMFSinkWriter& sink_writer, uint32_t stream_index,
+			const output_request& request, int64_t ordinal,
+			MakeBuffer&& make_buffer
+		) {
 		if (samples.empty()) {
 			samples.resize(ring_size);
 			ordinals.assign(ring_size, -1);
@@ -315,7 +310,7 @@ filesystem::path get_upper_extension(const filesystem::path& path) {
 	return extension;
 }
 
-output_request::output_request(const OUTPUT_INFO& info) :
+output_request::output_request(const OUTPUT_INFO& info):
 	info{ info },
 	savefile{ info.savefile },
 	extension{ get_upper_extension(savefile) },
@@ -335,8 +330,7 @@ output_request::output_request(const OUTPUT_INFO& info) :
 	audio_channels{ has_audio ? gsl::narrow<uint32_t>(info.audio_ch) : 0 },
 	audio_rate{ has_audio ? gsl::narrow<uint32_t>(info.audio_rate) : 0 },
 	frame_count{ info.n },
-	audio_sample_count{ info.audio_n }
-{
+	audio_sample_count{ info.audio_n } {
 	if (not has_video and not has_audio)
 		throw invalid_argument{ "No input found" };
 

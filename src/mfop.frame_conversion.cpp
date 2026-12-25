@@ -14,21 +14,18 @@ module;
 #pragma warning(pop)
 
 #define NOMINMAX
-#include <mfapi.h>
-#include <mfidl.h>
+#include <mfobjects.h>
 
 #include <gsl/narrow>
 #include <gsl/pointers>
 #include <gsl/span>
-
-#include <immintrin.h>
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
 #pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/com.h>
 #include <wil/resource.h>
-#include <wil/stl.h>
+#include <wil/result_macros.h>
 #pragma warning(pop)
 
 #include <ranges>
@@ -95,7 +92,7 @@ void deinterleave_row(
 	}
 	for (; x < width; ++x)
 		[[gsl::suppress("bounds.1", justification: "Scalar tail of the deinterleave, bounded by the width")]]
-		dest_row.get()[x] = src_row.get()[2 * x + offset];
+	dest_row.get()[x] = src_row.get()[2 * x + offset];
 }
 
 /**
