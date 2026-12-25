@@ -98,8 +98,8 @@ struct stream_set {
 	optional<stream> audio;
 };
 
-using writable_byte_span = gsl::span<std::byte>;
-using byte_span = gsl::span<const std::byte>;
+using writable_byte_span = gsl::span<unsigned char>;
+using byte_span = gsl::span<const unsigned char>;
 
 /**
  * \brief Media Foundation time: timestamps and durations in
@@ -439,8 +439,7 @@ constexpr winrt::guid get_suitable_output_video_format_guid(const output_request
  * only starts the byte lifetimes for the span.
  */
 writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, size_t size) {
-	using std::byte;
-	byte* ptr{ start_lifetime_as_array<byte>(begin, size) };
+	unsigned char* ptr{ start_lifetime_as_array<unsigned char>(begin, size) };
 	return { ptr, size };
 }
 
@@ -980,8 +979,8 @@ void deinterleave_row(
  * \brief Copies one YUY2 frame into the locked 2D buffer.
  *
  * For NV12 the frame is deinterleaved straight into the Y and UV
- * planes with SIMD shuffles; otherwise MFCopyImage copies the
- * packed plane. Every plane extent is checked against the locked
+ * planes with SIMD shuffles; otherwise the packed plane is
+ * copied row by row. Every plane extent is checked against the locked
  * buffer before writing.
  * \throws invalid_argument On a size mismatch.
  * \throws out_of_range When a plane would leave
@@ -1007,66 +1006,70 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	const intptr_t buffer_begin_addr{ reinterpret_cast<intptr_t>(buffer_begin) };
 	const intptr_t buffer_end_addr{ buffer_begin_addr + buffer_size };
 
-	// MFCopyImage copies one plane and knows nothing about the size of
-	// the destination buffer, and the NV12 conversion writes planes
-	// directly, so check every plane extent before handing over.
-	auto checked_plane_begin{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) -> unsigned char* {
-		if (stride == 0 or gsl::narrow<size_t>(abs(stride)) < row_bytes)
-			throw invalid_argument{ "2D buffer stride is smaller than a row" };
+	// The NV12 conversion and the packed copy write planes directly,
+	// so check every plane extent before handing over.
+	// The buffer is allocated from our own YUY2/NV12 media type, so
+	// the stride is positive; bottom-up layouts are RGB territory.
+	using plane_view = mdspan<unsigned char, dextents<size_t, 2>, layout_stride>;
+	auto checked_plane{ [&](size_t row_bytes, size_t rows, size_t dest_row_offset) -> plane_view {
+		if (signbit(stride) or gsl::narrow<size_t>(stride) < row_bytes)
+			throw invalid_argument{ "2D buffer stride is not a positive row stride" };
 
-		[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before MFCopyImage or direct writes")]]
+		[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before direct writes")]]
 		const intptr_t first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
-		const intptr_t last_row{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride };
-		const intptr_t low{ first_row < last_row ? first_row : last_row };
-		const intptr_t high{ (first_row < last_row ? last_row : first_row) + gsl::narrow<intptr_t>(row_bytes) };
-		if (low < buffer_begin_addr or high > buffer_end_addr)
+		const intptr_t high{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride + gsl::narrow<intptr_t>(row_bytes) };
+		if (first_row < buffer_begin_addr or high > buffer_end_addr)
 			throw out_of_range{ "2D buffer is smaller than the frame" };
 
 		[[gsl::suppress("type.1", justification: "Converting the checked plane address back to a byte pointer")]]
-		return reinterpret_cast<unsigned char*>(first_row);
+		return plane_view{
+			reinterpret_cast<unsigned char*>(first_row),
+			layout_stride::mapping{
+				dextents<size_t, 2>{ rows, row_bytes },
+				array<ptrdiff_t, 2>{ stride, 1 }
+			}
+		};
 	} };
 
 	auto copy_plane{ [&](byte_span src, size_t row_bytes, size_t rows, size_t dest_row_offset) -> void {
 		if (src.size() != row_bytes * rows)
 			throw invalid_argument{ "Plane size does not match its dimensions" };
 
-		unsigned char* const dest{ checked_plane_begin(row_bytes, rows, dest_row_offset) };
-		[[gsl::suppress("type.1", justification: "MFCopyImage takes raw byte pointers; the extent was checked above")]]
-		THROW_IF_FAILED(MFCopyImage(
-			dest,
-			stride,
-			reinterpret_cast<const unsigned char*>(src.data()),
-			gsl::narrow<LONG>(row_bytes),
-			gsl::narrow<DWORD>(row_bytes),
-			gsl::narrow<DWORD>(rows)
-		));
+		const plane_view dest{ checked_plane(row_bytes, rows, dest_row_offset) };
+		const mdspan<const unsigned char, dextents<size_t, 2>> src_view{
+			src.data(), rows, row_bytes
+		};
+		for (size_t y = 0; y < rows; ++y)
+			ranges::copy(
+				gsl::span{ &src_view[y, 0], row_bytes },
+				&dest[y, 0]
+			);
 	} };
 
 	if (is_nv12) {
 		// Convert YUY2 straight into the locked NV12 planes instead of
 		// building an intermediate frame and copying it over.
-		[[gsl::suppress("type.1", justification: "YUY2 pixels are accessed as bytes for deinterleaving")]]
-		const unsigned char* const __restrict src{ reinterpret_cast<const unsigned char*>(pixels.data()) };
+		const mdspan<const unsigned char, dextents<size_t, 2>> src{
+			pixels.data(), h, 2 * w
+		};
 
 		// Y plane: every other byte of the YUY2 frame.
-		unsigned char* const __restrict y_plane{ checked_plane_begin(w, h, 0) };
+		const plane_view y_plane{ checked_plane(w, h, 0) };
 		for (size_t y = 0; y < h; ++y)
-			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
 			deinterleave_row(
-				gsl::make_strict_not_null<const unsigned char* __restrict>(src + y * 2 * w),
-				gsl::make_strict_not_null<unsigned char* __restrict>(y_plane + gsl::narrow<ptrdiff_t>(y) * stride),
+				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[y, 0]),
+				gsl::make_strict_not_null<unsigned char* __restrict>(&y_plane[y, 0]),
 				w,
 				0
 			);
 
 		// UV plane: the remaining bytes of the even rows, interleaved
 		// U/V, which is exactly the odd bytes in order.
-		unsigned char* const __restrict uv_plane{ checked_plane_begin(w, h / 2, h) };
+		const plane_view uv_plane{ checked_plane(w, h / 2, h) };
 		for (size_t y = 0; y < h / 2; ++y)
-			[[gsl::suppress("bounds.1", justification: "Walking checked plane rows by the buffer stride")]]
 			deinterleave_row(
-				gsl::make_strict_not_null<const unsigned char* __restrict>(src + 2 * y * 2 * w),
-				gsl::make_strict_not_null<unsigned char* __restrict>(uv_plane + gsl::narrow<ptrdiff_t>(y) * stride),
+				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[2 * y, 0]),
+				gsl::make_strict_not_null<unsigned char* __restrict>(&uv_plane[y, 0]),
 				w,
 				1
 			);
