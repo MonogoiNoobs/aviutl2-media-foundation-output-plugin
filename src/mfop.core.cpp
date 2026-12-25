@@ -245,6 +245,8 @@ struct sample_ring {
 	 * an abort while waiting for the slot to become reusable.
 	 */
 	template<typename MakeBuffer>
+		requires invocable<MakeBuffer>
+			&& convertible_to<invoke_result_t<MakeBuffer>, com_ptr<IMFMediaBuffer>>
 	com_ptr<IMFSample> acquire(
 		IMFSinkWriter& sink_writer, uint32_t stream_index,
 		const output_request& request, int64_t ordinal,
