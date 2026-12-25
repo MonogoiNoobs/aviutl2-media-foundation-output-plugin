@@ -223,6 +223,61 @@ struct sink_writer_callback
 };
 
 /**
+ * \brief A bounded ring of reusable samples for one stream.
+ *
+ * Allocating a fresh buffer per frame or per second grows the
+ * process heap without bound, and samples from
+ * IMFVideoSampleAllocatorEx never return to its pool in this
+ * pipeline. A slot is reused only after the sink writer reports
+ * that ordinal as processed, so the encoder is done reading it.
+ * Ordinals are submission order, not timestamps, so a skipped
+ * empty audio chunk cannot stall the reuse gate.
+ */
+struct sample_ring {
+	size_t ring_size;
+	vector<com_ptr<IMFSample>> samples;
+	vector<int64_t> ordinals;
+
+	/**
+	 * \brief Acquires the reusable sample for \p ordinal, creating
+	 * it with \p make_buffer on first use of the slot.
+	 * \return The sample, or an empty com_ptr when the host reports
+	 * an abort while waiting for the slot to become reusable.
+	 */
+	template<typename MakeBuffer>
+	com_ptr<IMFSample> acquire(
+		IMFSinkWriter& sink_writer, uint32_t stream_index,
+		const output_request& request, int64_t ordinal,
+		MakeBuffer&& make_buffer
+	) {
+		if (samples.empty()) {
+			samples.resize(ring_size);
+			ordinals.assign(ring_size, -1);
+		}
+		const size_t slot{ gsl::narrow<size_t>(ordinal) % ring_size };
+		if (samples.at(slot)) {
+			while (true) {
+				MF_SINK_WRITER_STATISTICS stats{
+					.cb = gsl::narrow<DWORD>(sizeof(stats))
+				};
+				THROW_IF_FAILED(sink_writer.GetStatistics(stream_index, &stats));
+				if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(ordinals.at(slot)))
+					break;
+				if (request.is_aborted()) return {};
+				this_thread::sleep_for(1ms);
+			}
+		} else {
+			com_ptr<IMFSample> sample{};
+			THROW_IF_FAILED(MFCreateSample(out_ptr(sample)));
+			THROW_IF_FAILED(sample->AddBuffer(make_buffer().get()));
+			samples.at(slot) = move(sample);
+		}
+		ordinals.at(slot) = ordinal;
+		return samples.at(slot);
+	}
+};
+
+/**
  * \brief One output run: a begun sink writer and its configured streams.
  *
  * Finalize stays an explicit call because its failure has to be
@@ -233,28 +288,10 @@ struct output_session {
 	com_ptr<IMFSinkWriter> sink_writer;
 	winrt::com_ptr<sink_writer_callback> callback;
 	stream_set streams;
-	vector<com_ptr<IMFSample>> video_samples;
-	vector<int64_t> video_sample_frames;
-	vector<com_ptr<IMFSample>> audio_samples;
-	vector<int64_t> audio_sample_chunks;
+	sample_ring video_ring{ 64 };
+	sample_ring audio_ring{ 8 };
 	int64_t audio_submitted{};
 	mf_time video_duration{};
-
-	/**
-	 * \brief Acquires a reusable video sample for the given frame.
-	 * \return The sample, or an empty com_ptr when the host reports
-	 * an abort while waiting for a slot to become reusable.
-	 */
-	com_ptr<IMFSample> acquire_video_sample(const output_request& request, int32_t frame);
-
-	/**
-	 * \brief Acquires a reusable audio sample for the next chunk.
-	 * \return The sample, or an empty com_ptr when the host reports
-	 * an abort while waiting for a slot to become reusable.
-	 */
-	com_ptr<IMFSample> acquire_audio_sample(
-		const output_request& request, uint32_t buffer_size
-	);
 
 	/**
 	 * \brief Encodes one video frame at its timestamp.
@@ -1036,46 +1073,17 @@ void copy_frame(const output_request& request, IMFMediaBuffer& buffer, byte_span
 	THROW_IF_FAILED(buffer.SetCurrentLength(contiguous_length));
 }
 
-com_ptr<IMFSample> output_session::acquire_video_sample(const output_request& request, int32_t frame) {
-	// Reuse a bounded ring of samples and their frame buffers.
-	// Allocating a fresh buffer per frame grows the process heap
-	// without bound, and samples from IMFVideoSampleAllocatorEx never
-	// return to its pool in this pipeline. A slot is reused only after
-	// the sink writer reports that frame as processed, so the encoder
-	// is done reading it.
-	constexpr size_t ring_size{ 64 };
-	if (video_samples.empty()) {
-		video_samples.resize(ring_size);
-		video_sample_frames.assign(ring_size, -1);
-	}
-	const size_t slot{ gsl::narrow<size_t>(frame) % ring_size };
-	if (video_samples.at(slot)) {
-		while (true) {
-			MF_SINK_WRITER_STATISTICS stats{ .cb = gsl::narrow<DWORD>(sizeof(stats)) };
-			THROW_IF_FAILED(sink_writer->GetStatistics(streams.video->index, &stats));
-			if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(video_sample_frames.at(slot)))
-				break;
-			if (request.is_aborted()) return {};
-			this_thread::sleep_for(1ms);
-		}
-	} else {
-		com_ptr<IMFSample> sample{};
-		THROW_IF_FAILED(MFCreateSample(out_ptr(sample)));
-		THROW_IF_FAILED(sample->AddBuffer(
-			make_media_buffer(*streams.video->input_media_type, video_duration).get()
-		));
-		video_samples.at(slot) = move(sample);
-	}
-	video_sample_frames.at(slot) = frame;
-	return video_samples.at(slot);
-}
-
 bool output_session::write_video(const output_request& request, int32_t frame, bool is_accelerated) {
 	if (request.is_aborted()) return false;
 
 	request.report_video_progress(frame);
 
-	const com_ptr<IMFSample> sample{ acquire_video_sample(request, frame) };
+	const com_ptr<IMFSample> sample{ video_ring.acquire(
+		*sink_writer, streams.video->index, request, frame,
+		[&] {
+			return make_media_buffer(*streams.video->input_media_type, video_duration);
+		}
+	) };
 	if (not sample) return false;
 
 	com_ptr<IMFMediaBuffer> buffer{};
@@ -1151,7 +1159,14 @@ bool output_session::write_audio(
 	const uint32_t buffer_size{ gsl::narrow<uint32_t>(
 		request.audio_rate * get_pcm_block_alignment(request.audio_channels)
 	) };
-	const com_ptr<IMFSample> sample{ acquire_audio_sample(request, buffer_size) };
+	const com_ptr<IMFSample> sample{ audio_ring.acquire(
+		*sink_writer, stream.index, request, audio_submitted,
+		[&] {
+			return make_media_buffer(
+				*stream.input_media_type, mf_time{ 10'000'000 }, buffer_size
+			);
+		}
+	) };
 	if (not sample) return false;
 
 	com_ptr<IMFMediaBuffer> buffer{};
@@ -1163,40 +1178,6 @@ bool output_session::write_audio(
 	THROW_IF_FAILED(sink_writer->WriteSample(stream.index, sample.get()));
 	++audio_submitted;
 	return true;
-}
-
-com_ptr<IMFSample> output_session::acquire_audio_sample(
-	const output_request& request, uint32_t buffer_size
-) {
-	// Same ring as the video path: a fresh buffer per second grows
-	// the process heap without bound over a long output. Slots are
-	// keyed by submission order, not by timestamp, so a skipped
-	// empty chunk cannot stall the reuse gate.
-	constexpr size_t ring_size{ 8 };
-	if (audio_samples.empty()) {
-		audio_samples.resize(ring_size);
-		audio_sample_chunks.assign(ring_size, -1);
-	}
-	const size_t slot{ gsl::narrow<size_t>(audio_submitted) % ring_size };
-	if (audio_samples.at(slot)) {
-		while (true) {
-			MF_SINK_WRITER_STATISTICS stats{ .cb = gsl::narrow<DWORD>(sizeof(stats)) };
-			THROW_IF_FAILED(sink_writer->GetStatistics(streams.audio->index, &stats));
-			if (stats.qwNumSamplesProcessed > gsl::narrow<uint64_t>(audio_sample_chunks.at(slot)))
-				break;
-			if (request.is_aborted()) return {};
-			this_thread::sleep_for(1ms);
-		}
-	} else {
-		com_ptr<IMFSample> sample{};
-		THROW_IF_FAILED(MFCreateSample(out_ptr(sample)));
-		THROW_IF_FAILED(sample->AddBuffer(make_media_buffer(
-			*streams.audio->input_media_type, mf_time{ 10'000'000 }, buffer_size
-		).get()));
-		audio_samples.at(slot) = move(sample);
-	}
-	audio_sample_chunks.at(slot) = audio_submitted;
-	return audio_samples.at(slot);
 }
 
 void output_session::end_video_segment() {
