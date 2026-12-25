@@ -44,6 +44,12 @@
     <ClCompile Include="mfop.frame_conversion.ixx">
       <Filter>モジュール ファイル</Filter>
     </ClCompile>
+    <ClCompile Include="mfop.media_types.cpp">
+      <Filter>ソース ファイル</Filter>
+    </ClCompile>
+    <ClCompile Include="mfop.media_types.ixx">
+      <Filter>モジュール ファイル</Filter>
+    </ClCompile>
     <ClCompile Include="mfop.configure.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
