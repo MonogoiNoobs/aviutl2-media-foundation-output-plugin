@@ -212,6 +212,12 @@ struct sink_writer_callback
 			).data());
 		} catch (...) {
 			// A callback must not throw across the COM boundary.
+			try {
+				logger->error(logger, format(
+					L"Reporting the stream error threw. (0x{:08X})",
+					bit_cast<uint32_t>(ResultFromCaughtException())
+				).data());
+			} catch (...) {}
 		}
 		return S_OK;
 	}
@@ -1208,6 +1214,12 @@ void output_session::abort(LOG_HANDLE& logger) const noexcept {
 		}
 	} catch (...) {
 		// abort() runs from a scope guard; it must not throw.
+		try {
+			logger.error(&logger, format(
+				L"Finalize threw. (0x{:08X})",
+				bit_cast<uint32_t>(ResultFromCaughtException())
+			).data());
+		} catch (...) {}
 	}
 }
 
@@ -1315,6 +1327,10 @@ bool output_file(
 			try {
 				relocated = mp4_fast_start::relocate_moov_before_mdat(request.savefile);
 			} catch (...) {
+				logger.warn(&logger, format(
+					L"Fast start relocation threw. (0x{:08X})",
+					bit_cast<uint32_t>(ResultFromCaughtException())
+				).data());
 				relocated = false;
 			}
 			if (relocated) {
@@ -1337,7 +1353,12 @@ bool output_file(
 		} catch (...) {}
 		return false;
 	} catch (...) {
-		logger.error(&logger, L"An unexpected error occurred.");
+		try {
+			logger.error(&logger, format(
+				L"An unexpected error occurred. (0x{:08X})",
+				bit_cast<uint32_t>(ResultFromCaughtException())
+			).data());
+		} catch (...) {}
 		return false;
 	}
 }
