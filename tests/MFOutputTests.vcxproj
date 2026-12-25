@@ -52,6 +52,7 @@
       <EnableModules>true</EnableModules>
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
@@ -60,6 +61,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="mp4_fast_start_tests.cpp" />
+    <ClCompile Include="frame_conversion_tests.cpp" />
+    <ClCompile Include="..\src\mfop.frame_conversion.cpp" />
+    <ClCompile Include="..\src\mfop.frame_conversion.ixx" />
     <ClCompile Include="..\src\mfop.mp4_fast_start.cpp" />
     <ClCompile Include="..\src\mfop.mp4_fast_start.ixx" />
   </ItemGroup>

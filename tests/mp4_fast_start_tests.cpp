@@ -162,7 +162,7 @@ size_t first_entry_offset() {
 
 } // namespace
 
-namespace mfop_tests {
+namespace MFOutputTests {
 
 TEST_CLASS(Mp4FastStartTests) {
 public:
@@ -284,4 +284,4 @@ public:
 	}
 };
 
-} // namespace mfop_tests
+} // namespace MFOutputTests
