@@ -274,12 +274,12 @@ struct output_session {
 	/**
 	 * \brief Finalizes the sink writer and returns its HRESULT as-is.
 	 */
-	HRESULT finalize();
+	HRESULT finalize() const;
 
 	/**
 	 * \brief Best-effort Finalize for the scope-guard path; never throws.
 	 */
-	void abort(LOG_HANDLE& logger) noexcept;
+	void abort(LOG_HANDLE& logger) const noexcept;
 };
 
 /**
@@ -479,7 +479,7 @@ com_ptr<IMFMediaType> make_media_type() {
 void enable_vc1_qvba(IMFAttributes& attributes, uint32_t quality) {
 	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_VBRENABLED.fmtid, true));
 	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_CONSTRAIN_ENUMERATED_VBRQUALITY.fmtid, true));
-	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_DESIRED_VBRQUALITY.fmtid, quality));
+	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_DESIRED_VBRQUALITY.fmtid, clamp(quality, 1u, 100u)));
 }
 
 /**
@@ -1207,7 +1207,7 @@ void output_session::end_audio_segment() {
 	THROW_IF_FAILED(sink_writer->NotifyEndOfSegment(streams.audio->index));
 }
 
-HRESULT output_session::finalize() {
+HRESULT output_session::finalize() const {
 	const HRESULT hr{ sink_writer->Finalize() };
 	if (FAILED(hr)) return hr;
 
@@ -1216,7 +1216,7 @@ HRESULT output_session::finalize() {
 	return callback->finalize_status.load();
 }
 
-void output_session::abort(LOG_HANDLE& logger) noexcept {
+void output_session::abort(LOG_HANDLE& logger) const noexcept {
 	try {
 		logger.info(&logger, L"Aborting...");
 		const HRESULT hr{ finalize() };
