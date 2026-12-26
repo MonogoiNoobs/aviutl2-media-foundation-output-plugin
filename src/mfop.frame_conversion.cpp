@@ -56,7 +56,7 @@ writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, size_t size) 
  * shuffle explicitly: two 16-byte loads hold 16 pixels, and PSHUFB
  * gathers the wanted bytes into the low half of each.
  */
-void deinterleave_row(
+__declspec(noalias) void deinterleave_row(
 	gsl::strict_not_null<const unsigned char* __restrict> src_row,
 	gsl::strict_not_null<unsigned char* __restrict> dest_row,
 	size_t width,

@@ -46,7 +46,7 @@ export {
 	 *
 	 * Takes the bytes at \p offset (0 for Y, 1 for UV) from each pixel.
 	 */
-	void deinterleave_row(
+	__declspec(noalias) void deinterleave_row(
 		gsl::strict_not_null<const unsigned char* __restrict> src_row,
 		gsl::strict_not_null<unsigned char* __restrict> dest_row,
 		size_t width,

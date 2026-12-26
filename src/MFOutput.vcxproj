@@ -51,7 +51,9 @@
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <TreatWarningAsError>true</TreatWarningAsError>
-      <AdditionalOptions>/utf-8 /Zc:__STDC__ /Zc:enumTypes /Zc:templateScope /Zc:throwingNew /favor:AMD64 /Zc:preprocessor /Zc:inline /Zc:__cplusplus /Zc:checkGwOdr /guard:cf /guard:ehcont /Gw /ZH:SHA_256 %(AdditionalOptions)</AdditionalOptions>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+      <EnableEHContinuationMetadata>true</EnableEHContinuationMetadata>
+      <AdditionalOptions>/utf-8 /Zc:__STDC__ /Zc:enumTypes /Zc:templateScope /Zc:throwingNew /favor:AMD64 /Zc:preprocessor /Zc:inline /Zc:__cplusplus /Zc:checkGwOdr /Gw %(AdditionalOptions)</AdditionalOptions>
       <EnableModules>true</EnableModules>
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
@@ -64,7 +66,10 @@
       <DelayLoadDLLs>User32.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <LargeAddressAware>true</LargeAddressAware>
       <LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>
-      <AdditionalOptions>/guard:cf /guard:ehcont /CETCOMPAT %(AdditionalOptions)</AdditionalOptions>
+      <CETShadowStackCompatible>true</CETShadowStackCompatible>
+      <ControlFlowGuard>Guard</ControlFlowGuard>
+      <EnableEHContinuationMetadata>true</EnableEHContinuationMetadata>
+      <AdditionalOptions>%(AdditionalOptions)</AdditionalOptions>
     </Link>
     <ResourceCompile>
       <Culture>0x0011</Culture>

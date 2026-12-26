@@ -21,7 +21,7 @@ module;
 #include "aviutl2_sdk/plugin2.h"
 
 #define HANDLE_DIALOG_MSG(hwnd, message, fn) \
-	case (message): return SetDlgMsgResult(dialog, message, HANDLE_##message(gsl::strict_not_null{ hwnd }, (wParam), (lParam), (fn)))
+	case (message): return SetDlgMsgResult((hwnd), (message), HANDLE_##message(gsl::strict_not_null{ hwnd }, (wParam), (lParam), (fn)))
 
 module mfop;
 
@@ -203,11 +203,15 @@ void on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, uint32_t) n
 		}
 		break;
 	case IDOK:
-		edited.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2));
+		edited.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2)) == 1;
 		edited.video_quality = clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, false), 1u, 100u);
 
-		edited.audio_bit_rate = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1));
-		edited.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1));
+		edited.audio_bit_rate = clamp(
+			ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1)),
+			to_underlying(audio_bit_rates::kbps_96),
+			to_underlying(audio_bit_rates::kbps_192)
+		);
+		edited.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1)) == BST_CHECKED;
 		[[fallthrough]];
 	case IDCANCEL:
 		EndDialog(dialog, id);
