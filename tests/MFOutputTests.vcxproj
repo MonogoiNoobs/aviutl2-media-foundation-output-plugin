@@ -52,7 +52,6 @@
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <TreatWarningAsError>true</TreatWarningAsError>
       <ControlFlowGuard>Guard</ControlFlowGuard>
-      <EnableEHContinuationMetadata>true</EnableEHContinuationMetadata>
       <AdditionalOptions>/utf-8 /Zc:preprocessor /Zc:inline /Zc:__cplusplus /Zc:checkGwOdr /Gw %(AdditionalOptions)</AdditionalOptions>
       <EnableModules>true</EnableModules>
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
@@ -64,9 +63,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <CETShadowStackCompatible>true</CETShadowStackCompatible>
       <ControlFlowGuard>Guard</ControlFlowGuard>
-      <EnableEHContinuationMetadata>true</EnableEHContinuationMetadata>
       <AdditionalOptions>%(AdditionalOptions)</AdditionalOptions>
       <CETCompat Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</CETCompat>
       <CETCompat Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</CETCompat>

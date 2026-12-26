@@ -52,7 +52,6 @@
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
       <TreatWarningAsError>true</TreatWarningAsError>
       <ControlFlowGuard>Guard</ControlFlowGuard>
-      <EnableEHContinuationMetadata>true</EnableEHContinuationMetadata>
       <AdditionalOptions>/utf-8 /Zc:__STDC__ /Zc:enumTypes /Zc:templateScope /Zc:throwingNew /favor:AMD64 /Zc:preprocessor /Zc:inline /Zc:__cplusplus /Zc:checkGwOdr /Gw %(AdditionalOptions)</AdditionalOptions>
       <EnableModules>true</EnableModules>
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
@@ -66,9 +65,7 @@
       <DelayLoadDLLs>User32.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
       <LargeAddressAware>true</LargeAddressAware>
       <LinkTimeCodeGeneration>UseFastLinkTimeCodeGeneration</LinkTimeCodeGeneration>
-      <CETShadowStackCompatible>true</CETShadowStackCompatible>
       <ControlFlowGuard>Guard</ControlFlowGuard>
-      <EnableEHContinuationMetadata>true</EnableEHContinuationMetadata>
       <AdditionalOptions>%(AdditionalOptions)</AdditionalOptions>
     </Link>
     <ResourceCompile>

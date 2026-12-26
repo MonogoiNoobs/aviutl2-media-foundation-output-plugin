@@ -16,6 +16,7 @@ module;
 
 #include <gsl/pointers>
 #include <gsl/util>
+#include <gsl/zstring>
 
 #include "aviutl2_sdk/plugin2.h"
 
@@ -38,7 +39,7 @@ namespace {
  * \brief Project-file parameter name for the setting key \p Key.
  */
 template<typename Key>
-consteval const char* get_param_key() noexcept {
+consteval gsl::czstring get_param_key() noexcept {
 	if (same_as<Key, video_quality>)
 		return "MFOutput: Video quality";
 	if (same_as<Key, audio_bit_rate>)
@@ -58,11 +59,10 @@ consteval const char* get_param_key() noexcept {
 static constexpr output_configuration default_configuration{};
 
 /**
- * \brief One persisted setting: its parameter name and the load and
- * store operations for its member.
+ * \brief One persisted setting: the load and store operations for
+ * its member.
  */
 struct setting_descriptor {
-	const char* param_key;
 	void (*load)(output_configuration&, const PROJECT_FILE&) noexcept;
 	void (*store)(const output_configuration&, const PROJECT_FILE&) noexcept;
 };
@@ -79,16 +79,16 @@ struct setting_descriptor {
 template<typename Key, auto Member, int32_t Min, int32_t Max>
 consteval setting_descriptor make_descriptor() noexcept {
 	return {
-		get_param_key<Key>(),
 		[](output_configuration& config, const PROJECT_FILE& project_file) noexcept {
-			const LPCSTR v{ project_file.get_param_string(get_param_key<Key>()) };
+			const LPCSTR raw{ project_file.get_param_string(get_param_key<Key>()) };
+			const string_view v{ raw ? raw : "" };
 			int32_t parsed{};
 			[[gsl::suppress("bounds.1", justification: "from_chars takes a pointer range")]]
 			const from_chars_result result{
-				v ? from_chars(v, v + strlen(v), parsed) : from_chars_result{}
+				from_chars(v.data(), v.data() + v.size(), parsed)
 			};
 			[[gsl::suppress("bounds.1", justification: "from_chars takes a pointer range")]]
-			const bool consumed_all{ v != nullptr and result.ptr == v + strlen(v) };
+			const bool consumed_all{ result.ptr == v.data() + v.size() };
 			if (not consumed_all or result.ec != errc{}) {
 				config.*Member = default_configuration.*Member;
 				return;
