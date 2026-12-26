@@ -38,12 +38,13 @@ export {
 	/**
 	 * \brief Shows the modal configuration dialog.
 	 *
-	 * Edits the shared configuration in place on OK; Cancel and the
-	 * reset button leave or restore the values as labelled.
+	 * Edits a copy of the shared configuration and commits it on OK;
+	 * Cancel discards the copy and the reset button restores the
+	 * defaults in the controls.
 	 * \param window Owner window of the dialog.
 	 * \param instance Module instance holding the dialog resource.
 	 */
-	constexpr void open_dialog(gsl::strict_not_null<HWND> window, gsl::strict_not_null <HINSTANCE> instance);
+	void open_dialog(gsl::strict_not_null<HWND> window, gsl::strict_not_null <HINSTANCE> instance);
 
 	/**
 	 * \brief Strongly typed keys naming the persisted settings.
@@ -82,13 +83,13 @@ export {
 	 * \return The shared configuration, valid until the next load or
 	 *         dialog edit.
 	 */
-	output_configuration constexpr& load(PROJECT_FILE const& project_file);
+	output_configuration& load(PROJECT_FILE const& project_file) noexcept;
 	/**
 	 * \brief Stores the shared configuration into the project file.
 	 * \param project_file Host project-file accessor.
 	 * \return Always true; the host accessor reports no failure.
 	 */
-	constexpr bool store(PROJECT_FILE const& project_file);
+	bool store(PROJECT_FILE const& project_file) noexcept;
 }
 }
 

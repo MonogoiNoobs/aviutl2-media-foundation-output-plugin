@@ -46,7 +46,7 @@ configure::output_configuration* config;
  */
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-constexpr bool output(OUTPUT_INFO* oip) noexcept {
+bool output(OUTPUT_INFO* oip) noexcept {
 	if (oip == nullptr or config == nullptr or aviutl_logger == nullptr) return false;
 	return output_file(*oip, *config, *aviutl_logger);
 }
@@ -54,7 +54,7 @@ constexpr bool output(OUTPUT_INFO* oip) noexcept {
 /**
  * \brief OUTPUT_PLUGIN_TABLE configuration callback; shows the dialog.
  */
-constexpr bool open_configuration_dialog(HWND window, HINSTANCE instance) {
+bool open_configuration_dialog(HWND window, HINSTANCE instance) {
 	if (window == nullptr or instance == nullptr) return false;
 	configure::open_dialog(gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
 	return true;
@@ -65,7 +65,7 @@ constexpr bool open_configuration_dialog(HWND window, HINSTANCE instance) {
  */
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-constexpr bool load_project_configuration(PROJECT_FILE* project_file) {
+bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
 	config = &configure::load(*project_file);
 	return true;
@@ -76,7 +76,7 @@ constexpr bool load_project_configuration(PROJECT_FILE* project_file) {
  */
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-constexpr bool store_project_configuration(PROJECT_FILE* project_file) {
+bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
 	return configure::store(*project_file);
 }
