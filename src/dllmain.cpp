@@ -36,9 +36,12 @@ namespace {
  */
 LOG_HANDLE* aviutl_logger;
 /**
- * \brief Shared configuration, set when a project is loaded.
+ * \brief Shared configuration owned here; the plugin callbacks carry
+ * no user data, so the state lives in static storage at the entry
+ * point. config_loaded stays false until a project load fills it.
  */
-configure::output_configuration* config;
+constinit configure::output_configuration config{};
+bool config_loaded{};
 
 /**
  * \brief OUTPUT_PLUGIN_TABLE output callback; rejects null state and
@@ -47,8 +50,8 @@ configure::output_configuration* config;
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool output(OUTPUT_INFO* oip) noexcept {
-	if (oip == nullptr or config == nullptr or aviutl_logger == nullptr) return false;
-	return output_file(*oip, *config, *aviutl_logger);
+	if (oip == nullptr or not config_loaded or aviutl_logger == nullptr) return false;
+	return output_file(*oip, config, *aviutl_logger);
 }
 
 /**
@@ -56,7 +59,7 @@ bool output(OUTPUT_INFO* oip) noexcept {
  */
 bool open_configuration_dialog(HWND window, HINSTANCE instance) {
 	if (window == nullptr or instance == nullptr) return false;
-	configure::open_dialog(gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
+	configure::open_dialog(config, gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
 	return true;
 }
 
@@ -67,7 +70,8 @@ bool open_configuration_dialog(HWND window, HINSTANCE instance) {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
-	config = &configure::load(*project_file);
+	configure::load(config, *project_file);
+	config_loaded = true;
 	return true;
 }
 
@@ -78,7 +82,7 @@ bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
-	return configure::store(*project_file);
+	return configure::store(config, *project_file);
 }
 
 }

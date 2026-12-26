@@ -124,30 +124,22 @@ static constexpr array setting_descriptors{
 	make_descriptor<is_accelerated, &output_configuration::is_accelerated, 0, 1>()
 };
 
-/**
- * \brief The shared configuration persisted to the project file; the
- * dialog edits a copy and commits it on OK.
- */
-static constinit output_configuration g_config{};
-
 }
 
 /**
  * \brief Implementation of configure::load; see the :configure interface.
  */
-output_configuration& load(const PROJECT_FILE& project_file) noexcept {
+void load(output_configuration& config, const PROJECT_FILE& project_file) noexcept {
 	for (const setting_descriptor& descriptor : setting_descriptors)
-		descriptor.load(g_config, project_file);
-
-	return g_config;
+		descriptor.load(config, project_file);
 }
 
 /**
  * \brief Implementation of configure::store; see the :configure interface.
  */
-bool store(const PROJECT_FILE& project_file) noexcept {
+bool store(const output_configuration& config, const PROJECT_FILE& project_file) noexcept {
 	for (const setting_descriptor& descriptor : setting_descriptors)
-		descriptor.store(g_config, project_file);
+		descriptor.store(config, project_file);
 
 	return true;
 }
@@ -245,10 +237,11 @@ intptr_t CALLBACK config_dialog_proc(
  * interface.
  */
 void open_dialog(
+	output_configuration& config,
 	gsl::strict_not_null<HWND> window,
 	gsl::strict_not_null<HINSTANCE> instance
 ) {
-	output_configuration edited{ g_config };
+	output_configuration edited{ config };
 	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
 	const intptr_t edited_param{ reinterpret_cast<intptr_t>(&edited) };
 	if (DialogBoxParam(
@@ -258,6 +251,6 @@ void open_dialog(
 		config_dialog_proc,
 		edited_param
 	) == IDOK)
-		g_config = edited;
+		config = edited;
 }
 }

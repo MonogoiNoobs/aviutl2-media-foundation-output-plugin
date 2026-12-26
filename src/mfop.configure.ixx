@@ -36,17 +36,6 @@ enum struct audio_bit_rates {
 
 export {
 	/**
-	 * \brief Shows the modal configuration dialog.
-	 *
-	 * Edits a copy of the shared configuration and commits it on OK;
-	 * Cancel discards the copy and the reset button restores the
-	 * defaults in the controls.
-	 * \param window Owner window of the dialog.
-	 * \param instance Module instance holding the dialog resource.
-	 */
-	void open_dialog(gsl::strict_not_null<HWND> window, gsl::strict_not_null <HINSTANCE> instance);
-
-	/**
 	 * \brief Strongly typed keys naming the persisted settings.
 	 *
 	 * Each key selects the project-file parameter name and the default
@@ -73,23 +62,39 @@ export {
 	};
 
 	/**
-	 * \brief Loads the settings from the project file.
+	 * \brief Shows the modal configuration dialog.
+	 *
+	 * Edits a copy of \p config and commits it on OK; Cancel discards
+	 * the copy and the reset button restores the defaults in the
+	 * controls.
+	 * \param config Configuration to edit.
+	 * \param window Owner window of the dialog.
+	 * \param instance Module instance holding the dialog resource.
+	 */
+	void open_dialog(
+		output_configuration& config,
+		gsl::strict_not_null<HWND> window,
+		gsl::strict_not_null<HINSTANCE> instance
+	);
+
+	/**
+	 * \brief Loads the settings from the project file into \p config.
 	 *
 	 * Missing or unparsable values fall back to the defaults, and every
 	 * value is clamped or normalized into range, so a hand-edited or
 	 * corrupted project file cannot put the dialog or the encoder into
 	 * an out-of-range state.
+	 * \param config Configuration to fill.
 	 * \param project_file Host project-file accessor.
-	 * \return The shared configuration, valid until the next load or
-	 *         dialog edit.
 	 */
-	output_configuration& load(PROJECT_FILE const& project_file) noexcept;
+	void load(output_configuration& config, PROJECT_FILE const& project_file) noexcept;
 	/**
-	 * \brief Stores the shared configuration into the project file.
+	 * \brief Stores \p config into the project file.
+	 * \param config Configuration to store.
 	 * \param project_file Host project-file accessor.
 	 * \return Always true; the host accessor reports no failure.
 	 */
-	bool store(PROJECT_FILE const& project_file) noexcept;
+	bool store(const output_configuration& config, PROJECT_FILE const& project_file) noexcept;
 }
 }
 
