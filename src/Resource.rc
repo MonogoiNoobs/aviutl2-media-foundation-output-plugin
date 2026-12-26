@@ -18,11 +18,11 @@
 #undef APSTUDIO_READONLY_SYMBOLS
 
 /////////////////////////////////////////////////////////////////////////////
-// ì˙ñ{åÍ (ì˙ñ{) resources
+// Êó•Êú¨Ë™û (Êó•Êú¨) resources
 
 #if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_JPN)
 LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
-#pragma code_page(932)
+#pragma code_page(65001)
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -31,21 +31,19 @@ LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
 
 IDD_DIALOG1 DIALOGEX 0, 0, 149, 87
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTERMOUSE | WS_POPUP | WS_CAPTION | WS_SYSMENU
-EXSTYLE WS_EX_APPWINDOW
-CAPTION "ê›íË"
-FONT 10, "Yu Gothic UI", 400, 0, 0x80
+CAPTION "Ë®≠ÂÆö"
+FONT 10, "Yu Gothic UI", 400, 0, 0x1
 BEGIN
     DEFPUSHBUTTON   "OK",IDOK,112,72,30,12
-    PUSHBUTTON      "ÉäÉZÉbÉg",IDNO,6,72,36,12
-    CONTROL         "âfëúïiéø:",IDC_STATIC,"Static",SS_SIMPLE | WS_GROUP,6,6,36,8
-    CONTROL         "âπê∫ÉrÉbÉgÉåÅ[Ég (kbps):",IDC_STATIC,"Static",SS_SIMPLE | WS_GROUP,6,24,78,8
-    CONTROL         "ÉnÅ[ÉhÉEÉFÉA ÉAÉNÉZÉâÉåÅ[ÉVÉáÉì",IDC_CHECK1,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,6,60,102,10
+    PUSHBUTTON      "„É™„Çª„ÉÉ„Éà",IDNO,6,72,36,12
+    CONTROL         "Êò†ÂÉèÂìÅË≥™:",IDC_STATIC,"Static",SS_SIMPLE | WS_GROUP,6,6,36,8
+    CONTROL         "Èü≥Â£∞„Éì„ÉÉ„Éà„É¨„Éº„Éà (kbps):",IDC_STATIC,"Static",SS_SIMPLE | WS_GROUP,6,24,78,8
+    CONTROL         "„Éè„Éº„Éâ„Ç¶„Çß„Ç¢ „Ç¢„ÇØ„Çª„É©„É¨„Éº„Ç∑„Éß„É≥",IDC_CHECK1,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,6,60,102,10
     COMBOBOX        IDC_COMBO1,106,24,36,18,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     EDITTEXT        IDC_EDIT1,106,6,36,12,ES_AUTOHSCROLL | ES_NUMBER,0,HIDC_EDIT1
-    LTEXT           "MP4 âfëúå`éÆ:",IDC_STATIC,6,42,90,12
+    LTEXT           "MP4 Êò†ÂÉèÂΩ¢Âºè:",IDC_STATIC,6,42,90,12
     COMBOBOX        IDC_COMBO2,106,42,36,12,CBS_DROPDOWNLIST | WS_TABSTOP
 END
-
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -65,7 +63,6 @@ BEGIN
 END
 #endif    // APSTUDIO_INVOKED
 
-
 /////////////////////////////////////////////////////////////////////////////
 //
 // AFX_DIALOG_LAYOUT
@@ -75,30 +72,6 @@ IDD_DIALOG1 AFX_DIALOG_LAYOUT
 BEGIN
     0
 END
-
-
-/////////////////////////////////////////////////////////////////////////////
-//
-// Dialog Info
-//
-
-IDD_DIALOG1 DLGINIT
-BEGIN
-    IDC_COMBO1, 0x403, 3, 0
-0x3639, "\000" 
-    IDC_COMBO1, 0x403, 4, 0
-0x3231, 0x0038, 
-    IDC_COMBO1, 0x403, 4, 0
-0x3631, 0x0030, 
-    IDC_COMBO1, 0x403, 4, 0
-0x3931, 0x0032, 
-    IDC_COMBO2, 0x403, 6, 0
-0x2e48, 0x3632, 0x0034, 
-    IDC_COMBO2, 0x403, 5, 0
-0x4548, 0x4356, "\000" 
-    0
-END
-
 
 #ifdef APSTUDIO_INVOKED
 /////////////////////////////////////////////////////////////////////////////
@@ -125,17 +98,14 @@ END
 
 #endif    // APSTUDIO_INVOKED
 
-#endif    // ì˙ñ{åÍ (ì˙ñ{) resources
+#endif    // Êó•Êú¨Ë™û (Êó•Êú¨) resources
 /////////////////////////////////////////////////////////////////////////////
-
-
 
 #ifndef APSTUDIO_INVOKED
 /////////////////////////////////////////////////////////////////////////////
 //
 // Generated from the TEXTINCLUDE 3 resource.
 //
-
 
 /////////////////////////////////////////////////////////////////////////////
 #endif    // not APSTUDIO_INVOKED
