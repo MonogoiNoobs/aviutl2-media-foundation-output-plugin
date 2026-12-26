@@ -55,8 +55,6 @@ using namespace std;
 using namespace std::chrono;
 using namespace std::literals;
 
-using namespace wil;
-
 using mfop::frame_conversion::byte_span;
 using mfop::frame_conversion::to_byte_span;
 using mfop::frame_conversion::writable_byte_span;
@@ -160,22 +158,22 @@ struct output_request {
 struct sink_writer_callback
 	: winrt::implements<sink_writer_callback, IMFSinkWriterCallback2, IMFSinkWriterCallback> {
 	LOG_HANDLE* logger;
-	unique_event finalized{ EventOptions::ManualReset };
+	wil::unique_event finalized{ wil::EventOptions::ManualReset };
 	atomic<HRESULT> finalize_status{ E_FAIL };
 
 	explicit sink_writer_callback(LOG_HANDLE& logger): logger{ &logger } {}
 
-	HRESULT __stdcall OnFinalize(HRESULT status) noexcept override final {
+	STDMETHODIMP OnFinalize(HRESULT status) noexcept override final {
 		finalize_status.store(status);
 		finalized.SetEvent();
 		return S_OK;
 	}
 
-	HRESULT __stdcall OnMarker(unsigned long, void*) noexcept override final {
+	STDMETHODIMP OnMarker(DWORD, void*) noexcept override final {
 		return S_OK;
 	}
 
-	HRESULT __stdcall OnStreamError(unsigned long stream_index, HRESULT status) noexcept override final {
+	STDMETHODIMP OnStreamError(DWORD stream_index, HRESULT status) noexcept override final {
 		try {
 			logger->error(logger, format(
 				L"Sink writer stream {} failed asynchronously. (0x{:08X})",
@@ -186,14 +184,14 @@ struct sink_writer_callback
 			try {
 				logger->error(logger, format(
 					L"Reporting the stream error threw. (0x{:08X})",
-					bit_cast<uint32_t>(ResultFromCaughtException())
+					bit_cast<uint32_t>(wil::ResultFromCaughtException())
 				).data());
 			} catch (...) {}
 		}
 		return S_OK;
 	}
 
-	HRESULT __stdcall OnTransformChange() noexcept override final {
+	STDMETHODIMP OnTransformChange() noexcept override final {
 		logger->info(logger, L"Sink writer changed its transform chain.");
 		return S_OK;
 	}
@@ -212,7 +210,7 @@ struct sink_writer_callback
  */
 struct sample_ring {
 	size_t ring_size;
-	vector<com_ptr<IMFSample>> samples;
+	vector<wil::com_ptr<IMFSample>> samples;
 	vector<int64_t> ordinals;
 
 	/**
@@ -223,8 +221,8 @@ struct sample_ring {
 	 */
 	template<typename MakeBuffer>
 		requires invocable<MakeBuffer>
-	&& convertible_to<invoke_result_t<MakeBuffer>, com_ptr<IMFMediaBuffer>>
-		com_ptr<IMFSample> acquire(
+	&& convertible_to<invoke_result_t<MakeBuffer>, wil::com_ptr<IMFMediaBuffer>>
+		wil::com_ptr<IMFSample> acquire(
 			IMFSinkWriter& sink_writer, uint32_t stream_index,
 			const output_request& request, int64_t ordinal,
 			MakeBuffer&& make_buffer
@@ -246,7 +244,7 @@ struct sample_ring {
 				this_thread::sleep_for(1ms);
 			}
 		} else {
-			com_ptr<IMFSample> sample{};
+			wil::com_ptr<IMFSample> sample{};
 			THROW_IF_FAILED(MFCreateSample(out_ptr(sample)));
 			THROW_IF_FAILED(sample->AddBuffer(make_buffer().get()));
 			samples.at(slot) = move(sample);
@@ -264,7 +262,7 @@ struct sample_ring {
  * and the guard is released once Finalize has run.
  */
 struct output_session {
-	com_ptr<IMFSinkWriter> sink_writer;
+	wil::com_ptr<IMFSinkWriter> sink_writer;
 	winrt::com_ptr<sink_writer_callback> callback;
 	stream_set streams;
 	sample_ring video_ring{ 64 };
@@ -390,16 +388,16 @@ output_session make_session(
 		request.is_asf
 	) };
 
-	optional<com_ptr<IMFMediaType>> output_video_media_type;
+	optional<wil::com_ptr<IMFMediaType>> output_video_media_type;
 	if (streams.video.has_value() and output_video_format.has_value())
 		output_video_media_type = make_output_media_type(*streams.video->input_media_type, output_video_format.value(), logger);
 
-	optional<com_ptr<IMFMediaType>> output_audio_media_type;
+	optional<wil::com_ptr<IMFMediaType>> output_audio_media_type;
 	if (streams.audio.has_value())
 		output_audio_media_type = make_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf);
 
 	winrt::com_ptr<sink_writer_callback> callback{ winrt::make_self<sink_writer_callback>(logger) };
-	com_ptr<IMFSinkWriter> sink_writer{
+	wil::com_ptr<IMFSinkWriter> sink_writer{
 		make_sink_writer(
 			request.savefile.c_str(), configuration.is_accelerated,
 			*callback.as<IMFSinkWriterCallback>(), logger
@@ -418,7 +416,7 @@ bool output_session::write_video(const output_request& request, int32_t frame, b
 
 	request.report_video_progress(frame);
 
-	const com_ptr<IMFSample> sample{ video_ring.acquire(
+	const wil::com_ptr<IMFSample> sample{ video_ring.acquire(
 		*sink_writer, streams.video->index, request, frame,
 		[&] {
 			return make_media_buffer(*streams.video->input_media_type, video_duration);
@@ -426,7 +424,7 @@ bool output_session::write_video(const output_request& request, int32_t frame, b
 	) };
 	if (not sample) return false;
 
-	com_ptr<IMFMediaBuffer> buffer{};
+	wil::com_ptr<IMFMediaBuffer> buffer{};
 	THROW_IF_FAILED(sample->GetBufferByIndex(0, out_ptr(buffer)));
 	const byte_span yuy2{ request.video_frame(frame) };
 	frame_conversion::copy_frame(
@@ -480,7 +478,7 @@ bool output_session::write_audio(
 	const uint32_t buffer_size{ gsl::narrow<uint32_t>(
 		request.audio_rate * get_pcm_block_alignment(request.audio_channels)
 	) };
-	const com_ptr<IMFSample> sample{ audio_ring.acquire(
+	const wil::com_ptr<IMFSample> sample{ audio_ring.acquire(
 		*sink_writer, stream.index, request, audio_submitted,
 		[&] {
 			return make_media_buffer(
@@ -490,7 +488,7 @@ bool output_session::write_audio(
 	) };
 	if (not sample) return false;
 
-	com_ptr<IMFMediaBuffer> buffer{};
+	wil::com_ptr<IMFMediaBuffer> buffer{};
 	THROW_IF_FAILED(sample->GetBufferByIndex(0, out_ptr(buffer)));
 	frame_conversion::copy_wave(*buffer, audio_data);
 
@@ -530,7 +528,7 @@ void output_session::abort(LOG_HANDLE& logger) const noexcept {
 		try {
 			logger.error(&logger, format(
 				L"Finalize threw. (0x{:08X})",
-				bit_cast<uint32_t>(ResultFromCaughtException())
+				bit_cast<uint32_t>(wil::ResultFromCaughtException())
 			).data());
 		} catch (...) {}
 	}
@@ -540,9 +538,9 @@ void output_session::abort(LOG_HANDLE& logger) const noexcept {
  * \brief Starts Media Foundation; the returned guard calls MFShutdown.
  */
 [[nodiscard("MFShutdown() couldn't be called.")]]
-inline auto MFStartup(unsigned long flags = MFSTARTUP_FULL) {
+inline wil::unique_call<decltype(&::MFShutdown), ::MFShutdown> MFStartup(DWORD flags = MFSTARTUP_FULL) {
 	THROW_IF_FAILED(::MFStartup(MF_VERSION, flags));
-	return unique_call<decltype(&::MFShutdown), ::MFShutdown>{};
+	return {};
 }
 
 /**
@@ -574,11 +572,11 @@ bool output_file(
 	try {
 		const output_request request{ info };
 
-		auto com_cleanup{ CoInitializeEx() };
+		auto com_cleanup{ wil::CoInitializeEx() };
 		auto mf_cleanup{ MFStartup() };
 
 		output_session session{ make_session(request, configuration, logger) };
-		auto deferred_abort{ scope_exit([&] { session.abort(logger); }) };
+		auto deferred_abort{ wil::scope_exit([&] { session.abort(logger); }) };
 
 		log_configuration(configuration, logger);
 
@@ -642,7 +640,7 @@ bool output_file(
 			} catch (...) {
 				logger.warn(&logger, format(
 					L"Fast start relocation threw. (0x{:08X})",
-					bit_cast<uint32_t>(ResultFromCaughtException())
+					bit_cast<uint32_t>(wil::ResultFromCaughtException())
 				).data());
 				relocated = false;
 			}
@@ -654,7 +652,7 @@ bool output_file(
 			}
 		}
 		return true;
-	} catch (const ResultException& failed) {
+	} catch (const wil::ResultException& failed) {
 		try {
 			// what() carries the error code and the throw location.
 			logger.error(&logger, winrt::to_hstring(failed.what()).c_str());
@@ -669,7 +667,7 @@ bool output_file(
 		try {
 			logger.error(&logger, format(
 				L"An unexpected error occurred. (0x{:08X})",
-				bit_cast<uint32_t>(ResultFromCaughtException())
+				bit_cast<uint32_t>(wil::ResultFromCaughtException())
 			).data());
 		} catch (...) {}
 		return false;

@@ -30,7 +30,6 @@ import std;
 import mfop;
 
 using namespace std;
-using namespace wil;
 using namespace mfop;
 
 namespace {
@@ -91,7 +90,7 @@ constexpr bool store_project_configuration(PROJECT_FILE* project_file) {
  * \brief DLL entry point; forwards to WIL and selects UTF-8 locale.
  */
 BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
-	DLLMain(instance, reason, reserved);
+	wil::DLLMain(instance, reason, reserved);
 	setlocale(0, ".UTF8");
 	return TRUE;
 }

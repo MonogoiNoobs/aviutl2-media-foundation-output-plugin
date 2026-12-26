@@ -37,7 +37,6 @@ module mfop.frame_conversion;
 import std;
 
 using namespace std;
-using namespace wil;
 
 namespace mfop::frame_conversion {
 
@@ -107,15 +106,15 @@ void deinterleave_row(
  *         the locked buffer.
  */
 void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool is_nv12) {
-	com_ptr<IMF2DBuffer2> video_2d_buffer{ com_query<IMF2DBuffer2>(&buffer) };
+	wil::com_ptr<IMF2DBuffer2> video_2d_buffer{ wil::com_query<IMF2DBuffer2>(&buffer) };
 
 	unsigned char* scanline{};
 	unsigned char* buffer_begin{};
 	long stride{};
-	unsigned long buffer_size{};
+	DWORD buffer_size{};
 
 	THROW_IF_FAILED(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
-	auto defer{ scope_exit([&] { THROW_IF_FAILED(video_2d_buffer->Unlock2D()); }) };
+	auto defer{ wil::scope_exit([&] { THROW_IF_FAILED(video_2d_buffer->Unlock2D()); }) };
 
 	const size_t w{ size.width };
 	const size_t h{ size.height };
@@ -198,7 +197,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 	}
 
 	// MSDN's a bald-faced liar and seriously values redundancy.
-	unsigned long contiguous_length{};
+	DWORD contiguous_length{};
 	THROW_IF_FAILED(video_2d_buffer->GetContiguousLength(&contiguous_length));
 
 	THROW_IF_FAILED(buffer.SetCurrentLength(contiguous_length));
@@ -209,11 +208,11 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
  */
 void copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 	unsigned char* buffer_begin{};
-	unsigned long buffer_size{};
+	DWORD buffer_size{};
 
 	// Despite Lock2DSize, the 3rd arg set null, but MSDN says it's OK.
 	THROW_IF_FAILED(buffer.Lock(&buffer_begin, &buffer_size, nullptr));
-	auto defer{ scope_exit([&] { buffer.Unlock(); }) };
+	auto defer{ wil::scope_exit([&] { buffer.Unlock(); }) };
 
 	if (buffer_size < pcm.size())
 		throw out_of_range{ "Audio buffer is smaller than the sample" };
@@ -223,7 +222,7 @@ void copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 
 	ranges::copy(pcm, dest.begin());
 
-	THROW_IF_FAILED(buffer.SetCurrentLength(gsl::narrow<unsigned long>(pcm.size())));
+	THROW_IF_FAILED(buffer.SetCurrentLength(gsl::narrow<DWORD>(pcm.size())));
 }
 
 }
