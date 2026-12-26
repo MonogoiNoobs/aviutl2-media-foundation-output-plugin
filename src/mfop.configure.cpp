@@ -8,14 +8,7 @@
 
 module;
 
-#pragma warning(push)
-#pragma warning(disable: 26812)
 #include <CppCoreCheck/Warnings.h>
-#pragma warning(pop)
-
-#pragma warning(push)
-#pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
-#pragma warning(disable: 26433 26434 26456 28182)
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -30,31 +23,6 @@ module;
 
 #define HANDLE_DIALOG_MSG(hwnd, message, fn) \
 	case (message): return SetDlgMsgResult(dialog, message, HANDLE_##message(gsl::strict_not_null{ hwnd }, (wParam), (lParam), (fn)))
-
-/**
- * \brief Loads one setting by key, falling back to its default when
- * the stored value is missing or unparsable.
- */
-#define LOAD_PARAM(config, project_file, key) do { \
-	try { \
-		LPCSTR v{ project_file.get_param_string(get_param_key<key>()) }; \
-		config. ##key = v ? stoi(v) : default_configuration. ##key; \
-	} catch (...) { \
-		config. ##key = default_configuration. ##key; \
-	} \
-} while (0)
-
-/**
- * \brief Stores one setting by key as a decimal string.
- */
-#define STORE_PARAM(config, project_file, key) do {\
-	project_file.set_param_string( \
-		get_param_key<key>(), \
-		to_string(config. ##key).data() \
-	); \
-} while (0)
-
-#pragma warning(pop)
 
 module mfop;
 
@@ -92,6 +60,37 @@ consteval const char* get_param_key() noexcept {
 static constexpr output_configuration default_configuration{};
 
 /**
+ * \brief Loads one setting by key, falling back to its default when
+ * the stored value is missing or unparsable.
+ */
+template<typename Key>
+constexpr void load_param(
+	output_configuration& config, const PROJECT_FILE& project_file,
+	auto output_configuration::* member
+) {
+	try {
+		LPCSTR v{ project_file.get_param_string(get_param_key<Key>()) };
+		config.*member = v ? stoi(v) : default_configuration.*member;
+	} catch (...) {
+		config.*member = default_configuration.*member;
+	}
+}
+
+/**
+ * \brief Stores one setting by key as a decimal string.
+ */
+template<typename Key>
+constexpr void store_param(
+	const output_configuration& config, const PROJECT_FILE& project_file,
+	auto output_configuration::* member
+) {
+	project_file.set_param_string(
+		get_param_key<Key>(),
+		to_string(config.*member).data()
+	);
+}
+
+/**
  * \brief The shared configuration edited by the dialog and persisted
  * to the project file.
  */
@@ -103,10 +102,10 @@ static constinit output_configuration g_temp{};
  * \brief Implementation of configure::load; see the :configure interface.
  */
 constexpr output_configuration& load(const PROJECT_FILE& project_file) {
-	LOAD_PARAM(g_temp, project_file, video_quality);
-	LOAD_PARAM(g_temp, project_file, audio_bit_rate);
-	LOAD_PARAM(g_temp, project_file, is_hevc_preferable);
-	LOAD_PARAM(g_temp, project_file, is_accelerated);
+	load_param<video_quality>(g_temp, project_file, &output_configuration::video_quality);
+	load_param<audio_bit_rate>(g_temp, project_file, &output_configuration::audio_bit_rate);
+	load_param<is_hevc_preferable>(g_temp, project_file, &output_configuration::is_hevc_preferable);
+	load_param<is_accelerated>(g_temp, project_file, &output_configuration::is_accelerated);
 
 	// A hand-edited or corrupted project file must not put the dialog or
 	// the encoder into an out-of-range state.
@@ -126,10 +125,10 @@ constexpr output_configuration& load(const PROJECT_FILE& project_file) {
  * \brief Implementation of configure::store; see the :configure interface.
  */
 constexpr bool store(const PROJECT_FILE& project_file) {
-	STORE_PARAM(g_temp, project_file, video_quality);
-	STORE_PARAM(g_temp, project_file, audio_bit_rate);
-	STORE_PARAM(g_temp, project_file, is_hevc_preferable);
-	STORE_PARAM(g_temp, project_file, is_accelerated);
+	store_param<video_quality>(g_temp, project_file, &output_configuration::video_quality);
+	store_param<audio_bit_rate>(g_temp, project_file, &output_configuration::audio_bit_rate);
+	store_param<is_hevc_preferable>(g_temp, project_file, &output_configuration::is_hevc_preferable);
+	store_param<is_accelerated>(g_temp, project_file, &output_configuration::is_accelerated);
 
 	return true;
 }

@@ -8,10 +8,7 @@
 
 module;
 
-#pragma warning(push)
-#pragma warning(disable: 26812)
 #include <CppCoreCheck/Warnings.h>
-#pragma warning(pop)
 
 #define NOMINMAX
 #include <mfobjects.h>

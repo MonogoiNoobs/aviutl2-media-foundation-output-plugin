@@ -15,10 +15,7 @@ module;
 
 #include "aviutl2_sdk/logger2.h"
 
-#pragma warning(push)
-#pragma warning(disable: 26812)
 #include <CppCoreCheck/Warnings.h>
-#pragma warning(pop)
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)

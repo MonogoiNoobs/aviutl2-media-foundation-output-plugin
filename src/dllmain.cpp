@@ -6,10 +6,7 @@
  * \brief Plugin entry points bridging AviUtl2 and the mfop module.
  */
 
-#pragma warning(push)
-#pragma warning(disable: 26812)
 #include <CppCoreCheck/Warnings.h>
-#pragma warning(pop)
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
