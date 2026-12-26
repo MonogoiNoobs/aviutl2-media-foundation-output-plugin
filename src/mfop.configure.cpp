@@ -11,7 +11,6 @@ module;
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
-#include <tchar.h>
 #include <windowsx.h>
 #include "resource.h"
 
@@ -163,13 +162,13 @@ bool on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t param) noe
 	SetWindowLongPtr(dialog, DWLP_USER, param);
 	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
 	const output_configuration& edited{ *reinterpret_cast<output_configuration*>(param) };
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("H.264"));
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), _T("HEVC"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("H.264"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("HEVC"));
 
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("96"));
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("128"));
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("160"));
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), _T("192"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("96"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("128"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("160"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("192"));
 
 	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), edited.is_hevc_preferable);
 
@@ -195,7 +194,7 @@ void on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, uint32_t) n
 	};
 	switch (id) {
 	case IDNO:
-		if (MessageBox(dialog, _T("全ての設定を初期化しますか？"), _T("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
+		if (MessageBox(dialog, TEXT("全ての設定を初期化しますか？"), TEXT("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
 			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), default_configuration.is_hevc_preferable);
 			SetDlgItemInt(dialog, IDC_EDIT1, default_configuration.video_quality, false);
 			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), default_configuration.audio_bit_rate);
