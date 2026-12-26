@@ -228,7 +228,7 @@ intptr_t CALLBACK config_dialog_proc(
 	HWND dialog,
 	uint32_t message,
 	uintptr_t wParam,
-	[[maybe_unused]] intptr_t lParam
+	intptr_t lParam
 ) noexcept {
 	switch (message) {
 		HANDLE_DIALOG_MSG(dialog, WM_INITDIALOG, on_init_dialog);
