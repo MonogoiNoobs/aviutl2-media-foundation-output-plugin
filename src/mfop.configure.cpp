@@ -18,9 +18,6 @@ module;
 
 #include <aviutl2_sdk/plugin2.h>
 
-#define HANDLE_DIALOG_MSG(hwnd, message, fn) \
-	case (message): return SetDlgMsgResult((hwnd), (message), HANDLE_##message(gsl::strict_not_null{ hwnd }, (wParam), (lParam), (fn)))
-
 module mfop;
 
 import :configure;
@@ -179,7 +176,7 @@ BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexc
 
 	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), edited.is_hevc_preferable);
 
-	SetDlgItemInt(dialog, IDC_EDIT1, edited.video_quality, false);
+	SetDlgItemInt(dialog, IDC_EDIT1, edited.video_quality, FALSE);
 	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), edited.audio_bit_rate);
 
 	Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), edited.is_accelerated);
@@ -200,14 +197,14 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 	case IDNO:
 		if (MessageBox(dialog, TEXT("全ての設定を初期化しますか？"), TEXT("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
 			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), default_configuration.is_hevc_preferable);
-			SetDlgItemInt(dialog, IDC_EDIT1, default_configuration.video_quality, false);
+			SetDlgItemInt(dialog, IDC_EDIT1, default_configuration.video_quality, FALSE);
 			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), default_configuration.audio_bit_rate);
 			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), default_configuration.is_accelerated);
 		}
 		break;
 	case IDOK:
 		edited.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2)) == 1;
-		edited.video_quality = std::clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, false), 1u, 100u);
+		edited.video_quality = std::clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, FALSE), 1u, 100u);
 
 		edited.audio_bit_rate = std::clamp(
 			ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1)),
@@ -230,15 +227,22 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 INT_PTR CALLBACK config_dialog_proc(
 	HWND dialog,
 	UINT message,
-	WPARAM wParam,
-	LPARAM lParam
+	WPARAM w_param,
+	LPARAM l_param
 ) noexcept {
 	switch (message) {
-		HANDLE_DIALOG_MSG(dialog, WM_INITDIALOG, on_init_dialog);
-		HANDLE_DIALOG_MSG(dialog, WM_COMMAND, on_command);
-
+	case WM_INITDIALOG:
+		return SetDlgMsgResult(
+			dialog, message,
+			HANDLE_WM_INITDIALOG(gsl::strict_not_null{ dialog }, w_param, l_param, on_init_dialog)
+		);
+	case WM_COMMAND:
+		return SetDlgMsgResult(
+			dialog, message,
+			HANDLE_WM_COMMAND(gsl::strict_not_null{ dialog }, w_param, l_param, on_command)
+		);
 	default:
-		return false;
+		return FALSE;
 	}
 }
 
