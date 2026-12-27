@@ -230,11 +230,9 @@ public:
 		const auto original{ concat({ ftyp(), mdat(64), moov }) };
 		const temp_file file{ "openended", original };
 
-		Assert::IsTrue(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
-		const auto result{ read_all(file.path) };
-		Assert::AreEqual(original.size(), result.size(), L"size preserved");
-		Assert::AreEqual(static_cast<std::uint32_t>(100 + moov.size()),
-			read_be_at<std::uint32_t>(result, first_entry_offset()), L"entry shifted");
+		Assert::IsFalse(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+		check_no_leftovers(file.path);
 	}
 
 	TEST_METHOD(MissingBoxes) {

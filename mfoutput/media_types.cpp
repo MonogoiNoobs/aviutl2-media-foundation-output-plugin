@@ -367,9 +367,15 @@ wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType& input_medi
 		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8));
 		const std::uint64_t picture_size{ static_cast<std::uint64_t>(width) * height };
 		const long double pixel_rate{ static_cast<long double>(picture_size) * rate / scale };
+		// HEVC Annex A level limits (MaxLumaPs / MaxLumaSr): 5.1 is
+		// 8'912'896 / 534'773'760, 5.2 raises only the sample rate to
+		// 1'069'547'520, 6 raises the picture size to 35'651'584 at
+		// the same rate, and 6.1 / 6.2 double the rate each time.
 		const eAVEncH265VLevel level{
-			picture_size > 35'651'584 or pixel_rate > 1'069'547'520.0L ? eAVEncH265VLevel6_2 :
-			picture_size > 8'912'896 or pixel_rate > 267'386'880.0L ? eAVEncH265VLevel6_1 :
+			picture_size > 35'651'584 or pixel_rate > 2'139'095'040.0L ? eAVEncH265VLevel6_2 :
+			pixel_rate > 1'069'547'520.0L ? eAVEncH265VLevel6_1 :
+			picture_size > 8'912'896 ? eAVEncH265VLevel6 :
+			pixel_rate > 534'773'760.0L ? eAVEncH265VLevel5_2 :
 			eAVEncH265VLevel5_1
 		};
 		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_MPEG2_LEVEL, level));
@@ -520,12 +526,19 @@ void configure_streams(
 	const std::optional<winrt::guid>& output_video_format,
 	container_kind container
 ) {
+	if (streams.video.has_value() != (output_video_media_type.has_value() and output_video_format.has_value()))
+		throw std::invalid_argument{ "Video stream and its media types do not match" };
+	if (streams.audio.has_value() != output_audio_media_type.has_value())
+		throw std::invalid_argument{ "Audio stream and its media type do not match" };
+	if (not streams.video.has_value() and not streams.audio.has_value())
+		throw std::invalid_argument{ "No stream to configure" };
+
 	if (streams.video.has_value() and output_video_media_type.has_value() and output_video_format.has_value()) {
-		streams.video->index = configure_video_stream(sink_writer, quality, *streams.video->input_media_type, *output_video_media_type.value(), output_video_format.value());
+		streams.video->index = configure_video_stream(sink_writer, quality, *streams.video->input_media_type, **output_video_media_type, *output_video_format);
 	}
 
 	if (streams.audio.has_value() and output_audio_media_type.has_value()) {
-		streams.audio->index = configure_audio_stream(sink_writer, quality, *streams.audio->input_media_type, *output_audio_media_type.value(), container);
+		streams.audio->index = configure_audio_stream(sink_writer, quality, *streams.audio->input_media_type, **output_audio_media_type, container);
 	}
 }
 

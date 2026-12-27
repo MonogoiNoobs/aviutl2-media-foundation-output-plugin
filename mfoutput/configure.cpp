@@ -178,22 +178,33 @@ output_configuration& edited_configuration_from_dialog(gsl::strict_not_null<HWND
  * \return TRUE, so the dialog manager sets the initial focus.
  */
 BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexcept {
-	SetWindowLongPtrW(dialog, DWLP_USER, param);
+	SetLastError(0);
+	if (SetWindowLongPtrW(dialog, DWLP_USER, param) == 0 and GetLastError() != 0) {
+		EndDialog(dialog, IDCANCEL);
+		return TRUE;
+	}
 	const output_configuration& edited_configuration_copy{ edited_configuration(param) };
-	ComboBox_AddString(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO), L"H.264");
-	ComboBox_AddString(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO), L"HEVC");
 
-	ComboBox_AddString(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), L"96");
-	ComboBox_AddString(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), L"128");
-	ComboBox_AddString(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), L"160");
-	ComboBox_AddString(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), L"192");
-
-	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO), edited_configuration_copy.prefers_hevc);
-
-	SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, edited_configuration_copy.video_quality, FALSE);
-	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), std::to_underlying(edited_configuration_copy.audio_bit_rate));
-
-	Button_SetCheck(GetDlgItem(dialog, IDC_ACCELERATION_CHECK), edited_configuration_copy.is_accelerated);
+	const HWND video_format_combo{ GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO) };
+	const HWND audio_bit_rate_combo{ GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO) };
+	const HWND acceleration_check{ GetDlgItem(dialog, IDC_ACCELERATION_CHECK) };
+	const bool ok{
+		video_format_combo != nullptr and audio_bit_rate_combo != nullptr and acceleration_check != nullptr
+		and ComboBox_AddString(video_format_combo, L"H.264") >= 0
+		and ComboBox_AddString(video_format_combo, L"HEVC") >= 0
+		and ComboBox_AddString(audio_bit_rate_combo, L"96") >= 0
+		and ComboBox_AddString(audio_bit_rate_combo, L"128") >= 0
+		and ComboBox_AddString(audio_bit_rate_combo, L"160") >= 0
+		and ComboBox_AddString(audio_bit_rate_combo, L"192") >= 0
+		and ComboBox_SetCurSel(video_format_combo, edited_configuration_copy.prefers_hevc) != CB_ERR
+		and SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, edited_configuration_copy.video_quality, FALSE)
+		and ComboBox_SetCurSel(audio_bit_rate_combo, std::to_underlying(edited_configuration_copy.audio_bit_rate)) != CB_ERR
+	};
+	if (not ok) {
+		EndDialog(dialog, IDCANCEL);
+		return TRUE;
+	}
+	Button_SetCheck(acceleration_check, edited_configuration_copy.is_accelerated);
 
 	return TRUE;
 }
@@ -203,28 +214,42 @@ BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexc
  *
  * OK writes the controls back into the edited copy,
  * clamping the quality; reset restores the defaults in the
- * controls only.
+ * controls only. A missing control closes the dialog as
+ * cancelled, so no partial edit is committed.
  */
 void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept {
 	output_configuration& edited_configuration_copy{ edited_configuration_from_dialog(dialog) };
+	const HWND video_format_combo{ GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO) };
+	const HWND audio_bit_rate_combo{ GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO) };
+	const HWND acceleration_check{ GetDlgItem(dialog, IDC_ACCELERATION_CHECK) };
+	if (video_format_combo == nullptr or audio_bit_rate_combo == nullptr or acceleration_check == nullptr) {
+		EndDialog(dialog, IDCANCEL);
+		return;
+	}
 	switch (id) {
 	case IDRESET:
 		if (MessageBoxW(dialog, L"全ての設定を初期化しますか？", L"設定値のリセット", MB_YESNO bitor MB_ICONWARNING bitor MB_DEFBUTTON2) == IDYES) {
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO), default_configuration.prefers_hevc);
-			SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, default_configuration.video_quality, FALSE);
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), std::to_underlying(default_configuration.audio_bit_rate));
-			Button_SetCheck(GetDlgItem(dialog, IDC_ACCELERATION_CHECK), default_configuration.is_accelerated);
+			const bool ok{
+				ComboBox_SetCurSel(video_format_combo, default_configuration.prefers_hevc) != CB_ERR
+				and SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, default_configuration.video_quality, FALSE)
+				and ComboBox_SetCurSel(audio_bit_rate_combo, std::to_underlying(default_configuration.audio_bit_rate)) != CB_ERR
+			};
+			if (not ok) {
+				EndDialog(dialog, IDCANCEL);
+				break;
+			}
+			Button_SetCheck(acceleration_check, default_configuration.is_accelerated);
 		}
 		break;
 	case IDOK: {
-		const int video_format_selection{ ComboBox_GetCurSel(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO)) };
+		const int video_format_selection{ ComboBox_GetCurSel(video_format_combo) };
 		if (video_format_selection != CB_ERR)
 			edited_configuration_copy.prefers_hevc = video_format_selection == 1;
 		BOOL quality_parsed{};
 		const UINT quality{ GetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, &quality_parsed, FALSE) };
 		if (quality_parsed)
 			edited_configuration_copy.video_quality = std::clamp(quality, 1u, 100u);
-		const int bit_rate_selection{ ComboBox_GetCurSel(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO)) };
+		const int bit_rate_selection{ ComboBox_GetCurSel(audio_bit_rate_combo) };
 		if (bit_rate_selection != CB_ERR)
 			edited_configuration_copy.audio_bit_rate = static_cast<media_types::audio_bit_rate_choice>(std::clamp(
 				bit_rate_selection,
@@ -232,7 +257,7 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 				std::to_underlying(media_types::audio_bit_rate_choice::kbps_192)
 			));
 	}
-		edited_configuration_copy.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_ACCELERATION_CHECK)) == BST_CHECKED;
+		edited_configuration_copy.is_accelerated = Button_GetCheck(acceleration_check) == BST_CHECKED;
 		[[fallthrough]];
 	case IDCANCEL:
 		EndDialog(dialog, id);
