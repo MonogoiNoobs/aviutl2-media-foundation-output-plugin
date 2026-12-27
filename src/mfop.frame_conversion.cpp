@@ -97,9 +97,9 @@ __declspec(noalias) void deinterleave_row(
 void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool is_nv12) {
 	wil::com_ptr<IMF2DBuffer2> video_2d_buffer{ wil::com_query<IMF2DBuffer2>(&buffer) };
 
-	unsigned char* scanline{};
-	unsigned char* buffer_begin{};
-	long stride{};
+	BYTE* scanline{};
+	BYTE* buffer_begin{};
+	LONG stride{};
 	DWORD buffer_size{};
 
 	THROW_IF_FAILED(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
@@ -196,7 +196,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
  * \brief Copies PCM bytes into the locked media buffer.
  */
 void copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
-	unsigned char* buffer_begin{};
+	BYTE* buffer_begin{};
 	DWORD buffer_size{};
 
 	// Despite Lock2DSize, the 3rd arg set null, but MSDN says it's OK.
@@ -206,7 +206,7 @@ void copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 	if (buffer_size < pcm.size())
 		throw out_of_range{ "Audio buffer is smaller than the sample" };
 
-	const gsl::strict_not_null<unsigned char*> buffer_begin_not_null{ buffer_begin };
+	const gsl::strict_not_null<BYTE*> buffer_begin_not_null{ buffer_begin };
 	const writable_byte_span dest{ to_byte_span(buffer_begin_not_null, buffer_size) };
 
 	ranges::copy(pcm, dest.begin());

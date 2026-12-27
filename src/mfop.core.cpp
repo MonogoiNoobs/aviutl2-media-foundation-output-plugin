@@ -89,7 +89,7 @@ struct output_request {
 	 * \param frame Zero-based frame number.
 	 * \return 2 * width * height bytes, borrowed from the host buffer.
 	 */
-	byte_span video_frame(int32_t frame) const;
+	byte_span video_frame(int frame) const;
 
 	/**
 	 * \brief Fetches one second of interleaved PCM samples from the host.
@@ -99,21 +99,21 @@ struct output_request {
 	 * \param start First sample position to fetch.
 	 * \return Borrowed PCM bytes, possibly empty.
 	 */
-	byte_span audio_samples(int32_t start) const;
+	byte_span audio_samples(int start) const;
 
 	bool is_aborted() const noexcept {
 		return info.func_is_abort();
 	}
 
-	void report_video_progress(int32_t frame) const noexcept {
+	void report_video_progress(int frame) const noexcept {
 		info.func_rest_time_disp(frame, frame_count);
 	}
 
-	void report_audio_progress(int32_t sample) const noexcept {
+	void report_audio_progress(int sample) const noexcept {
 		info.func_rest_time_disp(sample, audio_sample_count);
 	}
 
-	void set_buffer_size(int32_t video_size, int32_t audio_size) const noexcept {
+	void set_buffer_size(int video_size, int audio_size) const noexcept {
 		info.func_set_buffer_size(video_size, audio_size);
 	}
 
@@ -344,15 +344,15 @@ constexpr winrt::guid get_suitable_output_video_format_guid(const output_request
 	return MFVideoFormat_H264;
 }
 
-byte_span output_request::video_frame(int32_t frame) const {
+byte_span output_request::video_frame(int frame) const {
 	void* ptr{ info.func_get_video(frame, FCC('YUY2')) };
 	const size_t size{ 2uz * video_resolution.width * video_resolution.height };
 	const gsl::strict_not_null<void*> ptr_not_null{ ptr };
 	return to_byte_span(ptr_not_null, size);
 }
 
-byte_span output_request::audio_samples(int32_t start) const {
-	int32_t actual_samples{};
+byte_span output_request::audio_samples(int start) const {
+	int actual_samples{};
 	void* ptr{ info.func_get_audio(start, info.audio_rate, &actual_samples, WAVE_FORMAT_PCM) };
 	if (actual_samples <= 0) return {};
 

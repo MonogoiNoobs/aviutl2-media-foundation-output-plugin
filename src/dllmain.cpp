@@ -91,7 +91,7 @@ bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 /**
  * \brief DLL entry point; forwards to WIL and selects UTF-8 locale.
  */
-BOOL WINAPI DllMain([[maybe_unused]] HINSTANCE instance, DWORD reason, void* reserved) {
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 	wil::DLLMain(instance, reason, reserved);
 	setlocale(0, ".UTF8");
 	return TRUE;

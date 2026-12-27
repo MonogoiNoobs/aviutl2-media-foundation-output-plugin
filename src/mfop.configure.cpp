@@ -149,12 +149,12 @@ namespace {
  * and DWLP_USER, which transport it as an integer. These two
  * helpers are the only places that reinterpret the pointer.
  */
-intptr_t to_dialog_param(output_configuration& edited) noexcept {
+LPARAM to_dialog_param(output_configuration& edited) noexcept {
 	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
-	return reinterpret_cast<intptr_t>(&edited);
+	return reinterpret_cast<LPARAM>(&edited);
 }
 
-output_configuration& edited_configuration(intptr_t param) noexcept {
+output_configuration& edited_configuration(LPARAM param) noexcept {
 	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
 	return *reinterpret_cast<output_configuration*>(param);
 }
@@ -165,9 +165,9 @@ output_configuration& edited_configuration(gsl::strict_not_null<HWND> dialog) no
 
 /**
  * \brief Fills the dialog controls from the edited copy.
- * \return False, leaving focus handling to the dialog manager.
+ * \return FALSE, leaving focus handling to the dialog manager.
  */
-bool on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t param) noexcept {
+BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexcept {
 	SetWindowLongPtr(dialog, DWLP_USER, param);
 	const output_configuration& edited{ edited_configuration(param) };
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("H.264"));
@@ -185,7 +185,7 @@ bool on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t param) noe
 
 	Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), edited.is_accelerated);
 
-	return false;
+	return FALSE;
 }
 
 /**
@@ -195,7 +195,7 @@ bool on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t param) noe
  * clamping the quality; reset restores the defaults in the
  * controls only.
  */
-void on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept {
+void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept {
 	output_configuration& edited{ edited_configuration(dialog) };
 	switch (id) {
 	case IDNO:
@@ -228,11 +228,11 @@ void on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, uint32_t) n
 /**
  * \brief Dialog procedure dispatching WM_INITDIALOG and WM_COMMAND.
  */
-intptr_t CALLBACK config_dialog_proc(
+INT_PTR CALLBACK config_dialog_proc(
 	HWND dialog,
-	uint32_t message,
-	uintptr_t wParam,
-	intptr_t lParam
+	UINT message,
+	WPARAM wParam,
+	LPARAM lParam
 ) noexcept {
 	switch (message) {
 		HANDLE_DIALOG_MSG(dialog, WM_INITDIALOG, on_init_dialog);
@@ -255,7 +255,7 @@ void open_dialog(
 	gsl::strict_not_null<HINSTANCE> instance
 ) {
 	output_configuration edited{ config };
-	const intptr_t edited_param{ to_dialog_param(edited) };
+	const LPARAM edited_param{ to_dialog_param(edited) };
 	if (DialogBoxParam(
 		instance,
 		MAKEINTRESOURCE(IDD_DIALOG1),

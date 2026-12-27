@@ -94,7 +94,7 @@ public:
 		const wil::com_ptr<IMFMediaBuffer> buffer{ make_memory_buffer(16) };
 		copy_wave(*buffer, byte_span{ pcm });
 
-		unsigned char* begin{};
+		BYTE* begin{};
 		DWORD max_length{};
 		DWORD current_length{};
 		THROW_IF_FAILED(buffer->Lock(&begin, &max_length, &current_length));
