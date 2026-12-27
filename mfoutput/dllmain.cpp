@@ -6,8 +6,6 @@
  * \brief Plugin entry points bridging AviUtl2 and the mfoutput module.
  */
 
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <Windows.h>
 
 #include <aviutl2_sdk/logger2.h>
@@ -26,7 +24,7 @@ namespace {
 /**
  * \brief Host logger, set by InitializeLogger before any output.
  */
-LOG_HANDLE* aviutl_logger;
+LOG_HANDLE* aviutl_logger{ nullptr };
 /**
  * \brief Shared configuration owned here; the plugin callbacks carry
  * no user data, so the state lives in static storage at the entry
@@ -91,7 +89,7 @@ bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
  */
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 	wil::DLLMain(instance, reason, reserved);
-	if (reason == DLL_PROCESS_ATTACH) std::setlocale(0, ".UTF8");
+	if (reason == DLL_PROCESS_ATTACH) std::setlocale(0 /* LC_ALL */, ".UTF8");
 	return TRUE;
 }
 
@@ -99,7 +97,7 @@ extern "C" {
 	/**
 	 * \brief Host entry point receiving the logger handle.
 	 */
-	__declspec(dllexport) constexpr void InitializeLogger(LOG_HANDLE* logger) noexcept {
+	__declspec(dllexport) void InitializeLogger(LOG_HANDLE* logger) noexcept {
 		aviutl_logger = logger;
 	}
 
@@ -107,19 +105,18 @@ extern "C" {
 	 * \brief Host entry point returning the static output plugin table:
 	 * MP4/M4A and WMV/WMA output with project configuration.
 	 */
-	__declspec(dllexport) constexpr const OUTPUT_PLUGIN_TABLE* GetOutputPluginTable() noexcept {
+	__declspec(dllexport) const OUTPUT_PLUGIN_TABLE* GetOutputPluginTable() noexcept {
 		static constexpr OUTPUT_PLUGIN_TABLE output_plugin_table{
-			OUTPUT_PLUGIN_TABLE::FLAG_VIDEO bitor OUTPUT_PLUGIN_TABLE::FLAG_AUDIO bitor OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG, //	フラグ
-			L"Media Foundation 出力",					// プラグインの名前
-			L"MP4 (*.mp4; *.m4a)\0"							"*.mp4;*.m4a\0"
-			"Advanced Systems Format (*.wmv; *.wma)\0"		"*.wmv;*.wma\0"
-			,
-			L"MFOutput.auo2 (github.com/MonogoiNoobs)",	// プラグインの情報
-			output,									// 出力時に呼ばれる関数へのポインタ
-			open_configuration_dialog,									// 出力設定のダイアログを要求された時に呼ばれる関数へのポインタ (nullptrなら呼ばれません)
-			nullptr,							// 出力設定のテキスト情報を取得する時に呼ばれる関数へのポインタ (nullptrなら呼ばれません)
-			load_project_configuration,
-			store_project_configuration,
+			.flag = OUTPUT_PLUGIN_TABLE::FLAG_VIDEO bitor OUTPUT_PLUGIN_TABLE::FLAG_AUDIO bitor OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG,
+			.name = L"Media Foundation 出力",
+			.filefilter = L"MP4 (*.mp4; *.m4a)\0" "*.mp4;*.m4a\0"
+				"Advanced Systems Format (*.wmv; *.wma)\0" "*.wmv;*.wma\0",
+			.information = L"MFOutput.auo2 (github.com/MonogoiNoobs)",
+			.func_output = output,
+			.func_config = open_configuration_dialog,
+			.func_get_config_text = nullptr,
+			.func_load_project_config = load_project_configuration,
+			.func_save_project_config = store_project_configuration,
 		};
 		return &output_plugin_table;
 	}

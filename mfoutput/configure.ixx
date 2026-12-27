@@ -8,8 +8,6 @@
 
 module;
 
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <Windows.h>
 
 #include <gsl/gsl>
@@ -34,7 +32,7 @@ export {
 	 */
 	enum struct video_quality: std::int32_t {};
 	enum struct audio_bit_rate: std::int32_t {};
-	enum struct is_hevc_preferable: bool {};
+	enum struct prefers_hevc: bool {};
 	enum struct is_accelerated: bool {};
 
 	/**
@@ -42,13 +40,13 @@ export {
 	 *
 	 * video_quality is a quality value from 1 to 100. audio_bit_rate
 	 * selects one of the 96/128/160/192 kbps choices.
-	 * is_hevc_preferable selects HEVC over H.264 for MP4.
+	 * prefers_hevc selects HEVC over H.264 for MP4.
 	 * is_accelerated enables the D3D11 hardware transform path.
 	 */
 	struct output_configuration {
 		std::underlying_type<video_quality>::type video_quality{ 70 };
-		media_types::audio_bit_rates audio_bit_rate{ media_types::audio_bit_rates::kbps_192 };
-		std::underlying_type<is_hevc_preferable>::type is_hevc_preferable{ false };
+		media_types::audio_bit_rate_choice audio_bit_rate{ media_types::audio_bit_rate_choice::kbps_192 };
+		std::underlying_type<prefers_hevc>::type prefers_hevc{ false };
 		std::underlying_type<is_accelerated>::type is_accelerated{ false };
 	};
 
@@ -85,7 +83,7 @@ export {
 	 * \param project_file Host project-file accessor.
 	 * \return Always true; the host accessor reports no failure.
 	 */
-	bool store(const output_configuration& config, PROJECT_FILE const& project_file) noexcept;
+	bool store(const output_configuration& config, PROJECT_FILE& project_file) noexcept;
 }
 }
 

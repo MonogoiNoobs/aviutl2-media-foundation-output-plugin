@@ -2,12 +2,12 @@
 // Microsoft Visual C++ で生成されたインクルード ファイル。
 // Resource.rc で使用
 //
-#define IDD_DIALOG1                     101
-#define IDC_COMBO1                      1002
-#define IDC_EDIT1                       1003
-#define IDC_CHECK1                      1004
+#define IDD_CONFIGURATION                     101
+#define IDC_AUDIO_BIT_RATE_COMBO                      1002
+#define IDC_VIDEO_QUALITY_EDIT                       1003
+#define IDC_ACCELERATION_CHECK                      1004
 #define IDRESET                         1006
-#define IDC_COMBO2                      1008
+#define IDC_VIDEO_FORMAT_COMBO                      1008
 
 // Next default values for new objects
 // 

@@ -8,8 +8,6 @@
 
 module;
 
-#define NOMINMAX
-#define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 
 #include <aviutl2_sdk/logger2.h>

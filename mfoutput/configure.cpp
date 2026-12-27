@@ -8,8 +8,6 @@
 
 module;
 
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <Windows.h>
 #include <windowsx.h>
 #include "resource.h"
@@ -31,18 +29,32 @@ namespace mfoutput::configure {
 
 namespace {
 
+template<typename Key> struct setting_key_traits;
+template<> struct setting_key_traits<video_quality> {
+	static constexpr auto member = &output_configuration::video_quality;
+};
+template<> struct setting_key_traits<audio_bit_rate> {
+	static constexpr auto member = &output_configuration::audio_bit_rate;
+};
+template<> struct setting_key_traits<prefers_hevc> {
+	static constexpr auto member = &output_configuration::prefers_hevc;
+};
+template<> struct setting_key_traits<is_accelerated> {
+	static constexpr auto member = &output_configuration::is_accelerated;
+};
+
 /**
  * \brief Project-file parameter name for the setting key \p Key.
  */
 template<typename Key>
 consteval gsl::czstring get_param_key() noexcept {
-	if (std::same_as<Key, video_quality>)
+	if constexpr (std::same_as<Key, video_quality>)
 		return "MFOutput: Video quality";
-	if (std::same_as<Key, audio_bit_rate>)
+	if constexpr (std::same_as<Key, audio_bit_rate>)
 		return "MFOutput: Audio bit rate";
-	if (std::same_as<Key, is_hevc_preferable>)
+	if constexpr (std::same_as<Key, prefers_hevc>)
 		return "MFOutput: Is HEVC preferable?";
-	if (std::same_as<Key, is_accelerated>)
+	if constexpr (std::same_as<Key, is_accelerated>)
 		return "MFOutput: Is hardware acceleration used?";
 
 	std::unreachable();
@@ -52,7 +64,7 @@ consteval gsl::czstring get_param_key() noexcept {
  * \brief The default settings, from the member initializers of
  * output_configuration; the load fallback and dialog reset read it.
  */
-static constexpr output_configuration default_configuration{};
+constexpr output_configuration default_configuration{};
 
 /**
  * \brief One persisted setting: the load and store operations for
@@ -60,7 +72,7 @@ static constexpr output_configuration default_configuration{};
  */
 struct setting_descriptor {
 	void (*load)(output_configuration&, const PROJECT_FILE&) noexcept;
-	void (*store)(const output_configuration&, const PROJECT_FILE&) noexcept;
+	void (*store)(const output_configuration&, PROJECT_FILE&) noexcept;
 };
 
 /**
@@ -72,7 +84,7 @@ struct setting_descriptor {
  * default. A hand-edited or corrupted project file therefore cannot
  * put the dialog or the encoder into an out-of-range state.
  */
-template<typename Key, auto Member, std::int32_t Min, std::int32_t Max>
+template<typename Key, std::int32_t Min, std::int32_t Max>
 consteval setting_descriptor make_descriptor() noexcept {
 	return {
 		[](output_configuration& config, const PROJECT_FILE& project_file) noexcept {
@@ -86,18 +98,18 @@ consteval setting_descriptor make_descriptor() noexcept {
 			[[gsl::suppress("bounds.1", justification: "from_chars takes a pointer range")]]
 			const bool consumed_all{ result.ptr == v.data() + v.size() };
 			if (not consumed_all or result.ec != std::errc{}) {
-				config.*Member = default_configuration.*Member;
+				config.*setting_key_traits<Key>::member = default_configuration.*setting_key_traits<Key>::member;
 				return;
 			}
-			config.*Member = gsl::narrow_cast<std::remove_cvref_t<decltype(config.*Member)>>(
+			config.*setting_key_traits<Key>::member = gsl::narrow_cast<std::remove_cvref_t<decltype(config.*setting_key_traits<Key>::member)>>(
 				std::clamp(parsed, Min, Max)
 			);
 		},
-		[](const output_configuration& config, const PROJECT_FILE& project_file) noexcept {
+		[](const output_configuration& config, PROJECT_FILE& project_file) noexcept {
 			try {
 				project_file.set_param_string(
 					get_param_key<Key>(),
-					std::to_string(gsl::narrow_cast<std::int32_t>(config.*Member)).data()
+					std::to_string(gsl::narrow_cast<std::int32_t>(config.*setting_key_traits<Key>::member)).data()
 				);
 			} catch (...) {
 				// The host accessor reports no failure; a failed
@@ -110,14 +122,14 @@ consteval setting_descriptor make_descriptor() noexcept {
 /**
  * \brief Every persisted setting, in load and store order.
  */
-static constexpr std::array setting_descriptors{
-	make_descriptor<video_quality, &output_configuration::video_quality, 1, 100>(),
+constexpr std::array setting_descriptors{
+	make_descriptor<video_quality, 1, 100>(),
 	make_descriptor<
-		audio_bit_rate, &output_configuration::audio_bit_rate,
-		std::to_underlying(media_types::audio_bit_rates::kbps_96), std::to_underlying(media_types::audio_bit_rates::kbps_192)
+		audio_bit_rate,
+		std::to_underlying(media_types::audio_bit_rate_choice::kbps_96), std::to_underlying(media_types::audio_bit_rate_choice::kbps_192)
 	>(),
-	make_descriptor<is_hevc_preferable, &output_configuration::is_hevc_preferable, 0, 1>(),
-	make_descriptor<is_accelerated, &output_configuration::is_accelerated, 0, 1>()
+	make_descriptor<prefers_hevc, 0, 1>(),
+	make_descriptor<is_accelerated, 0, 1>()
 };
 
 }
@@ -133,7 +145,7 @@ void load(output_configuration& config, const PROJECT_FILE& project_file) noexce
 /**
  * \brief Implementation of configure::store; see the :configure interface.
  */
-bool store(const output_configuration& config, const PROJECT_FILE& project_file) noexcept {
+bool store(const output_configuration& config, PROJECT_FILE& project_file) noexcept {
 	for (const setting_descriptor& descriptor : setting_descriptors)
 		descriptor.store(config, project_file);
 
@@ -157,33 +169,33 @@ output_configuration& edited_configuration(LPARAM param) noexcept {
 	return *reinterpret_cast<output_configuration*>(param);
 }
 
-output_configuration& edited_configuration(gsl::strict_not_null<HWND> dialog) noexcept {
+output_configuration& edited_configuration_from_dialog(gsl::strict_not_null<HWND> dialog) noexcept {
 	return edited_configuration(GetWindowLongPtrW(dialog, DWLP_USER));
 }
 
 /**
  * \brief Fills the dialog controls from the edited copy.
- * \return FALSE, leaving focus handling to the dialog manager.
+ * \return TRUE, so the dialog manager sets the initial focus.
  */
 BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexcept {
 	SetWindowLongPtrW(dialog, DWLP_USER, param);
 	const output_configuration& edited_configuration_copy{ edited_configuration(param) };
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), L"H.264");
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), L"HEVC");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO), L"H.264");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO), L"HEVC");
 
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), L"96");
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), L"128");
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), L"160");
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), L"192");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), L"96");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), L"128");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), L"160");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), L"192");
 
-	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), edited_configuration_copy.is_hevc_preferable);
+	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO), edited_configuration_copy.prefers_hevc);
 
-	SetDlgItemInt(dialog, IDC_EDIT1, edited_configuration_copy.video_quality, FALSE);
-	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), std::to_underlying(edited_configuration_copy.audio_bit_rate));
+	SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, edited_configuration_copy.video_quality, FALSE);
+	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), std::to_underlying(edited_configuration_copy.audio_bit_rate));
 
-	Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), edited_configuration_copy.is_accelerated);
+	Button_SetCheck(GetDlgItem(dialog, IDC_ACCELERATION_CHECK), edited_configuration_copy.is_accelerated);
 
-	return FALSE;
+	return TRUE;
 }
 
 /**
@@ -194,26 +206,33 @@ BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexc
  * controls only.
  */
 void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept {
-	output_configuration& edited_configuration_copy{ edited_configuration(dialog) };
+	output_configuration& edited_configuration_copy{ edited_configuration_from_dialog(dialog) };
 	switch (id) {
-	case IDNO:
-		if (MessageBoxW(dialog, L"全ての設定を初期化しますか？", L"設定値のリセット", MB_YESNO bitor MB_ICONWARNING) == IDYES) {
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), default_configuration.is_hevc_preferable);
-			SetDlgItemInt(dialog, IDC_EDIT1, default_configuration.video_quality, FALSE);
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), std::to_underlying(default_configuration.audio_bit_rate));
-			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), default_configuration.is_accelerated);
+	case IDRESET:
+		if (MessageBoxW(dialog, L"全ての設定を初期化しますか？", L"設定値のリセット", MB_YESNO bitor MB_ICONWARNING bitor MB_DEFBUTTON2) == IDYES) {
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO), default_configuration.prefers_hevc);
+			SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, default_configuration.video_quality, FALSE);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO), std::to_underlying(default_configuration.audio_bit_rate));
+			Button_SetCheck(GetDlgItem(dialog, IDC_ACCELERATION_CHECK), default_configuration.is_accelerated);
 		}
 		break;
-	case IDOK:
-		edited_configuration_copy.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2)) == 1;
-		edited_configuration_copy.video_quality = std::clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, FALSE), 1u, 100u);
-
-		edited_configuration_copy.audio_bit_rate = static_cast<media_types::audio_bit_rates>(std::clamp(
-			ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1)),
-			std::to_underlying(media_types::audio_bit_rates::kbps_96),
-			std::to_underlying(media_types::audio_bit_rates::kbps_192)
-		));
-		edited_configuration_copy.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1)) == BST_CHECKED;
+	case IDOK: {
+		const int video_format_selection{ ComboBox_GetCurSel(GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO)) };
+		if (video_format_selection != CB_ERR)
+			edited_configuration_copy.prefers_hevc = video_format_selection == 1;
+		BOOL quality_parsed{};
+		const UINT quality{ GetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, &quality_parsed, FALSE) };
+		if (quality_parsed)
+			edited_configuration_copy.video_quality = std::clamp(quality, 1u, 100u);
+		const int bit_rate_selection{ ComboBox_GetCurSel(GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO)) };
+		if (bit_rate_selection != CB_ERR)
+			edited_configuration_copy.audio_bit_rate = static_cast<media_types::audio_bit_rate_choice>(std::clamp(
+				bit_rate_selection,
+				std::to_underlying(media_types::audio_bit_rate_choice::kbps_96),
+				std::to_underlying(media_types::audio_bit_rate_choice::kbps_192)
+			));
+	}
+		edited_configuration_copy.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_ACCELERATION_CHECK)) == BST_CHECKED;
 		[[fallthrough]];
 	case IDCANCEL:
 		EndDialog(dialog, id);
@@ -234,10 +253,9 @@ INT_PTR CALLBACK config_dialog_proc(
 ) noexcept {
 	switch (message) {
 	case WM_INITDIALOG:
-		return SetDlgMsgResult(
-			dialog, message,
-			HANDLE_WM_INITDIALOG(gsl::strict_not_null{ dialog }, w_param, l_param, on_init_dialog)
-		);
+		// The return value itself directs focus handling for this
+		// message; DWLP_MSGRESULT is not consulted.
+		return HANDLE_WM_INITDIALOG(gsl::strict_not_null{ dialog }, w_param, l_param, on_init_dialog);
 	case WM_COMMAND:
 		return SetDlgMsgResult(
 			dialog, message,
@@ -263,7 +281,7 @@ void open_dialog(
 	const LPARAM edited_param{ to_dialog_param(edited_configuration_copy) };
 	if (DialogBoxParamW(
 		instance,
-		MAKEINTRESOURCEW(IDD_DIALOG1),
+		MAKEINTRESOURCEW(IDD_CONFIGURATION),
 		window,
 		config_dialog_proc,
 		edited_param

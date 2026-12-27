@@ -8,7 +8,6 @@
 
 module;
 
-#define NOMINMAX
 #include <mfobjects.h>
 
 #include <gsl/gsl>
@@ -16,8 +15,6 @@ module;
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
-
-#include <ranges>
 
 #pragma comment(lib, "Mfplat")
 
@@ -29,10 +26,7 @@ import std;
 namespace mfoutput::frame_conversion {
 
 /**
- * \brief Views \p size bytes at \p begin as a writable byte span.
- *
- * The caller guarantees the storage is alive and that large; this
- * only starts the byte lifetimes for the span.
+ * \brief Implementation of to_byte_span; see the interface.
  */
 writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, std::size_t size) {
 	unsigned char* ptr{ std::start_lifetime_as_array<unsigned char>(begin, size) };
@@ -47,7 +41,7 @@ writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, std::size_t s
  * shuffle explicitly: two 16-byte loads hold 16 pixels, and PSHUFB
  * gathers the wanted bytes into the low half of each.
  */
-__declspec(noalias) void deinterleave_row(
+__declspec(noalias) __declspec(spectre(nomitigation)) void deinterleave_row(
 	gsl::strict_not_null<const unsigned char* __restrict> src_row,
 	gsl::strict_not_null<unsigned char* __restrict> dest_row,
 	std::size_t width,
@@ -83,15 +77,7 @@ __declspec(noalias) void deinterleave_row(
 }
 
 /**
- * \brief Copies one YUY2 frame into the locked 2D buffer.
- *
- * For NV12 the frame is deinterleaved straight into the Y and UV
- * planes with SIMD shuffles; otherwise the packed plane is
- * copied row by row. Every plane extent is checked against the locked
- * buffer before writing.
- * \throws invalid_argument On a size mismatch.
- * \throws out_of_range When a plane would leave
- *         the locked buffer.
+ * \brief Implementation of copy_frame; see the interface.
  */
 void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool is_nv12) {
 	wil::com_ptr<IMF2DBuffer2> video_2d_buffer{ wil::com_query<IMF2DBuffer2>(&buffer) };
@@ -102,7 +88,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 	DWORD buffer_size{};
 
 	THROW_IF_FAILED(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
-	auto defer{ wil::scope_exit([&] { video_2d_buffer->Unlock2D(); }) };
+	auto unlock_guard{ wil::scope_exit([&] { video_2d_buffer->Unlock2D(); }) };
 
 	const std::size_t width{ size.width };
 	const std::size_t height{ size.height };
@@ -110,8 +96,8 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 		throw std::invalid_argument{ "Frame size does not match the format" };
 
 	[[gsl::suppress("type.1", justification: "Buffer extent is checked by address arithmetic on the locked 2D buffer")]]
-	const intptr_t buffer_begin_addr{ reinterpret_cast<intptr_t>(buffer_begin) };
-	const intptr_t buffer_end_addr{ buffer_begin_addr + buffer_size };
+	const std::intptr_t buffer_begin_addr{ reinterpret_cast<std::intptr_t>(buffer_begin) };
+	const std::intptr_t buffer_end_addr{ buffer_begin_addr + buffer_size };
 
 	// The NV12 conversion and the packed copy write planes directly,
 	// so check every plane extent before handing over.
@@ -120,11 +106,11 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 	using plane_view = std::mdspan<unsigned char, std::dextents<std::size_t, 2>, std::layout_stride>;
 	auto checked_plane{ [&](std::size_t row_bytes, std::size_t rows, std::size_t dest_row_offset) -> plane_view {
 		if (std::cmp_less(stride, row_bytes))
-			throw std::invalid_argument{ "2D buffer stride is not a positive row stride" };
+			throw std::invalid_argument{ stride <= 0 ? "2D buffer stride is not positive" : "2D buffer stride is smaller than a row" };
 
 		[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before direct writes")]]
-		const intptr_t first_row{ reinterpret_cast<intptr_t>(scanline) + gsl::narrow<intptr_t>(dest_row_offset) * stride };
-		const intptr_t high{ first_row + gsl::narrow<intptr_t>(rows - 1) * stride + gsl::narrow<intptr_t>(row_bytes) };
+		const std::intptr_t first_row{ reinterpret_cast<std::intptr_t>(scanline) + gsl::narrow<std::intptr_t>(dest_row_offset) * stride };
+		const std::intptr_t high{ first_row + gsl::narrow<std::intptr_t>(rows - 1) * stride + gsl::narrow<std::intptr_t>(row_bytes) };
 		if (first_row < buffer_begin_addr or high > buffer_end_addr)
 			throw std::out_of_range{ "2D buffer is smaller than the frame" };
 
@@ -160,8 +146,12 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 			pixels.data(), height, 2 * width
 		};
 
-		// Y plane: every other byte of the YUY2 frame.
+		// Check both planes before writing either, so a bad UV extent
+		// cannot leave a half-written Y plane behind.
 		const plane_view y_plane{ checked_plane(width, height, 0) };
+		const plane_view uv_plane{ checked_plane(width, height / 2, height) };
+
+		// Y plane: every other byte of the YUY2 frame.
 		for (const std::size_t row : std::views::iota(0uz, height))
 			deinterleave_row(
 				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[row, 0]),
@@ -172,7 +162,6 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 
 		// UV plane: the remaining bytes of the even rows, interleaved
 		// U/V, which is exactly the odd bytes in order.
-		const plane_view uv_plane{ checked_plane(width, height / 2, height) };
 		for (const std::size_t row : std::views::iota(0uz, height / 2))
 			deinterleave_row(
 				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[2 * row, 0]),
@@ -184,7 +173,8 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 		copy_plane(pixels, 2 * width, height, 0);
 	}
 
-	// MSDN's a bald-faced liar and seriously values redundancy.
+	// SetCurrentLength needs the contiguous size of the locked
+	// layout, which GetContiguousLength reports.
 	DWORD contiguous_length{};
 	THROW_IF_FAILED(video_2d_buffer->GetContiguousLength(&contiguous_length));
 
@@ -192,15 +182,16 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 }
 
 /**
- * \brief Copies PCM bytes into the locked media buffer.
+ * \brief Implementation of copy_wave; see the interface.
  */
 void copy_wave(IMFMediaBuffer& buffer, byte_span pcm) {
 	BYTE* buffer_begin{};
 	DWORD buffer_size{};
 
-	// Despite Lock2DSize, the 3rd arg set null, but MSDN says it's OK.
+	// The current length is not needed here, so the third
+	// argument is null, as the Lock documentation allows.
 	THROW_IF_FAILED(buffer.Lock(&buffer_begin, &buffer_size, nullptr));
-	auto defer{ wil::scope_exit([&] { buffer.Unlock(); }) };
+	auto unlock_guard{ wil::scope_exit([&] { buffer.Unlock(); }) };
 
 	if (buffer_size < pcm.size())
 		throw std::out_of_range{ "Audio buffer is smaller than the sample" };

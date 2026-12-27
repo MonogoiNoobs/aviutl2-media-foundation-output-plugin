@@ -8,7 +8,6 @@
 
 #include <CppUnitTest.h>
 
-#define NOMINMAX
 #include <mfapi.h>
 #include <mfidl.h>
 

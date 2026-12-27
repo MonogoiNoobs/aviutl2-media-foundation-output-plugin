@@ -8,7 +8,6 @@
 
 module;
 
-#define NOMINMAX
 #include <codecapi.h>
 #include <d3d11.h>
 #include <mfapi.h>
@@ -24,11 +23,7 @@ module;
 #include <wil/resource.h>
 #include <wil/stl.h>
 
-#define WINRT_LEAN_AND_MEAN
 #include <winrt/base.h>
-
-#include <chrono>
-#include <ranges>
 
 #pragma comment(lib, "Mfplat")
 #pragma comment(lib, "Mfreadwrite")
@@ -86,7 +81,7 @@ frame_rate get_fps(IMFMediaType& media_type) {
 }
 
 /**
- * \brief Duration of one frame at the media type frame rate.
+ * \brief Implementation of get_average_time_per_frame; see the interface.
  */
 mf_time get_average_time_per_frame(IMFMediaType& media_type) {
 	const frame_rate fps{ get_fps(media_type) };
@@ -157,9 +152,9 @@ wil::com_ptr<IMFMediaType> make_media_type() {
  * \brief Enables quality-based VBR on VC-1/WMA encoder attributes.
  * \param quality Quality value from 1 to 100.
  */
-void enable_vc1_qvba(IMFAttributes& attributes, std::uint32_t quality) {
-	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_VBRENABLED.fmtid, true));
-	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_CONSTRAIN_ENUMERATED_VBRQUALITY.fmtid, true));
+void enable_quality_vbr(IMFAttributes& attributes, std::uint32_t quality) {
+	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_VBRENABLED.fmtid, 1u));
+	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_CONSTRAIN_ENUMERATED_VBRQUALITY.fmtid, 1u));
 	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_DESIRED_VBRQUALITY.fmtid, std::clamp(quality, 1u, 100u)));
 }
 
@@ -168,7 +163,7 @@ void enable_vc1_qvba(IMFAttributes& attributes, std::uint32_t quality) {
  * BT.601 below 720 lines, BT.2020 from 2160, BT.709 between.
  * \param announce_to When set, the choice is also logged.
  */
-void set_color_space_media_types(IMFMediaType& media_type, std::size_t height, LOG_HANDLE* announce_to = nullptr) {
+void set_color_space(IMFMediaType& media_type, std::size_t height, LOG_HANDLE* announce_to = nullptr) {
 	THROW_IF_FAILED(media_type.SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
 
 	static constexpr auto is_4k{ [](std::size_t h) -> bool { return h >= 2160; } };
@@ -203,11 +198,11 @@ wil::com_ptr<IMFMediaType> make_video_input_media_type(video_resolution size, fr
 	THROW_IF_FAILED(input_video_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
 	THROW_IF_FAILED(input_video_media_type->SetGUID(MF_MT_SUBTYPE, get_suitable_input_video_format(is_accelerated)));
 	THROW_IF_FAILED(input_video_media_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
-	THROW_IF_FAILED(input_video_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, true));
+	THROW_IF_FAILED(input_video_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, 1u));
 	THROW_IF_FAILED(MFSetAttributeSize(input_video_media_type.get(), MF_MT_FRAME_SIZE, width, height));
 	THROW_IF_FAILED(MFSetAttributeRatio(input_video_media_type.get(), MF_MT_FRAME_RATE, rate, scale));
 	THROW_IF_FAILED(MFSetAttributeRatio(input_video_media_type.get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
-	set_color_space_media_types(*input_video_media_type, height);
+	set_color_space(*input_video_media_type, height);
 
 	return input_video_media_type;
 }
@@ -226,7 +221,7 @@ wil::com_ptr<IMFMediaType> make_audio_input_media_type(std::uint32_t channel_cou
 	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
 	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, sampling_rate));
 	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, channel_count));
-	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, true));
+	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, 1u));
 
 	if (is_asf) {
 		const std::uint32_t block_alignment{ get_pcm_block_alignment(channel_count) };
@@ -239,7 +234,7 @@ wil::com_ptr<IMFMediaType> make_audio_input_media_type(std::uint32_t channel_cou
 }
 
 /**
- * \brief Builds the input media types for the media actually present.
+ * \brief Implementation of make_input_media_types; see the interface.
  */
 media_stream_set make_input_media_types(
 	std::optional<video_input> video,
@@ -279,21 +274,31 @@ wil::com_ptr<IMFAttributes> make_sink_writer_attributes(
 	// errors; throttling is off because the video ring already gates
 	// reuse on the processed count.
 	THROW_IF_FAILED(attributes->SetUnknown(MF_SINK_WRITER_ASYNC_CALLBACK, &callback));
-	THROW_IF_FAILED(attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, true));
+	THROW_IF_FAILED(attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, 1u));
 
 	if (is_accelerated) {
 		wil::com_ptr<ID3D11Device> d3d_device{ make_d3d11_device() };
 		wil::com_ptr<IMFDXGIDeviceManager> d3d_manager{ make_d3d_manager(*d3d_device, logger) };
-		THROW_IF_FAILED(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true));
+		THROW_IF_FAILED(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1u));
 		THROW_IF_FAILED(attributes->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
 	}
 
 	return attributes;
 }
 
+std::wstring make_guid_string() {
+	GUID id{};
+	THROW_IF_FAILED(CoCreateGuid(&id));
+	return std::format(
+		L"{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+		id.Data1, id.Data2, id.Data3,
+		id.Data4[0], id.Data4[1], id.Data4[2], id.Data4[3],
+		id.Data4[4], id.Data4[5], id.Data4[6], id.Data4[7]
+	);
+}
+
 /**
- * \brief Creates the sink writer writing to a temporary file; the
- * output name only selects the container type.
+ * \brief Implementation of make_sink_writer; see the interface.
  */
 sink_writer_target make_sink_writer(
 	wil::zwstring_view output_name,
@@ -305,14 +310,9 @@ sink_writer_target make_sink_writer(
 		make_sink_writer_attributes(is_accelerated, callback, logger)
 	};
 
-	GUID temp_id{};
-	THROW_IF_FAILED(CoCreateGuid(&temp_id));
 	const std::filesystem::path temp_path{
 		std::filesystem::temp_directory_path()
-		/ std::format(L"MFOutput-{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}.tmp",
-			temp_id.Data1, temp_id.Data2, temp_id.Data3,
-			temp_id.Data4[0], temp_id.Data4[1], temp_id.Data4[2], temp_id.Data4[3],
-			temp_id.Data4[4], temp_id.Data4[5], temp_id.Data4[6], temp_id.Data4[7])
+		/ std::format(L"MFOutput-{}.tmp", make_guid_string())
 	};
 
 	wil::com_ptr<IMFByteStream> byte_stream{};
@@ -322,6 +322,12 @@ sink_writer_target make_sink_writer(
 	));
 
 	wil::com_ptr<IMFSinkWriter> sink_writer{};
+	auto temp_cleanup{ wil::scope_exit([&] {
+		sink_writer.reset();
+		byte_stream.reset();
+		std::error_code ignored{};
+		std::filesystem::remove(temp_path, ignored);
+	}) };
 	THROW_IF_FAILED(
 		MFCreateSinkWriterFromURL(
 			str_raw_ptr(output_name),
@@ -331,6 +337,7 @@ sink_writer_target make_sink_writer(
 		)
 	);
 
+	temp_cleanup.release();
 	return {
 		.sink_writer = std::move(sink_writer),
 		.byte_stream = std::move(byte_stream),
@@ -339,10 +346,9 @@ sink_writer_target make_sink_writer(
 }
 
 /**
- * \brief Builds the encoded video output media type matching the input.
- *
- * H.264 is pinned to the High profile; the HEVC level is chosen
- * from the picture size and pixel rate.
+ * \brief Implementation of make_video_output_media_type; see the
+ * interface. H.264 is pinned to the High profile; the HEVC level is
+ * chosen from the picture size and pixel rate.
  */
 wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType& input_media_type, const winrt::guid& output_video_format, LOG_HANDLE& logger) {
 	const auto [width, height] { get_resolution(input_media_type) };
@@ -354,7 +360,7 @@ wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType& input_medi
 	THROW_IF_FAILED(MFSetAttributeSize(video_media_type.get(), MF_MT_FRAME_SIZE, width, height));
 	THROW_IF_FAILED(MFSetAttributeRatio(video_media_type.get(), MF_MT_FRAME_RATE, rate, scale));
 	THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
-	set_color_space_media_types(*video_media_type, height, &logger);
+	set_color_space(*video_media_type, height, &logger);
 
 	switch (get_fourcc(output_video_format)) {
 	[[likely]] case FCC('H264'):
@@ -387,21 +393,20 @@ wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType& input_medi
  */
 std::uint32_t configure_output(
 	IMFSinkWriter& sink_writer,
-	IMFMediaType& output_video_media_type
+	IMFMediaType& output_media_type
 ) {
-	unsigned long video_index{};
-	THROW_IF_FAILED(sink_writer.AddStream(&output_video_media_type, &video_index));
+	DWORD stream_index{};
+	THROW_IF_FAILED(sink_writer.AddStream(&output_media_type, &stream_index));
 
-	return video_index;
+	return gsl::narrow<std::uint32_t>(stream_index);
 }
 
 /**
- * \brief Builds the encoded audio output media type: WMA for ASF,
- * AAC otherwise. \p output_bit_rate selects the kbps choice.
+ * \brief Implementation of make_audio_output_media_type; see the interface.
  */
 wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 	IMFMediaType& input_media_type,
-	audio_bit_rates output_bit_rate,
+	audio_bit_rate_choice output_bit_rate,
 	bool is_asf
 ) {
 	const wil::com_ptr<IMFMediaType> audio_media_type{ make_media_type() };
@@ -420,7 +425,7 @@ wil::com_ptr<IMFMediaType> make_audio_output_media_type(
  * \brief Sets the video input media type and encoder attributes:
  * quality-based rate control, CABAC for H.264, QVBA for VC-1.
  */
-std::uint32_t configure_video_input(
+void configure_video_input(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t index,
 	std::uint32_t quality,
@@ -433,30 +438,28 @@ std::uint32_t configure_video_input(
 	switch (get_fourcc(output_video_format)) {
 	default:
 	[[likely]] case FCC('H264'):
-		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncH264CABACEnable, true));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncH264CABACEnable, 1u));
 		[[fallthrough]];
 	case FCC('HEVC'):
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 2));
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality));
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonQuality, quality));
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncNumWorkerThreads, 0));
-		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVLowLatencyMode, false));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVLowLatencyMode, 0u));
 		break;
 	case FCC('WVC1'):
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(MFPKEY_COMPRESSIONOPTIMIZATIONTYPE.fmtid, 1));
-		enable_vc1_qvba(*encoder_attributes, quality);
+		enable_quality_vbr(*encoder_attributes, quality);
 		break;
 	}
 
 	THROW_IF_FAILED(sink_writer.SetInputMediaType(index, &input_video_media_type, encoder_attributes.get()));
-
-	return index;
 }
 
 /**
  * \brief Sets the audio input media type, with QVBA attributes for WMA.
  */
-std::uint32_t configure_audio_input(
+void configure_audio_input(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t index,
 	std::uint32_t quality,
@@ -467,12 +470,10 @@ std::uint32_t configure_audio_input(
 
 	if (is_asf) {
 		THROW_IF_FAILED(MFCreateAttributes(std::out_ptr(encoder_attributes), 3));
-		enable_vc1_qvba(*encoder_attributes, quality);
+		enable_quality_vbr(*encoder_attributes, quality);
 	}
 
 	THROW_IF_FAILED(sink_writer.SetInputMediaType(index, &input_audio_media_type, encoder_attributes.get()));
-
-	return index;
 }
 
 /**
@@ -508,8 +509,7 @@ std::uint32_t configure_audio_stream(
 }
 
 /**
- * \brief Configures whichever of the video and audio streams exist,
- * recording their indexes in \p streams.
+ * \brief Implementation of configure_streams; see the interface.
  */
 void configure_streams(
 	IMFSinkWriter& sink_writer,
@@ -530,20 +530,20 @@ void configure_streams(
 }
 
 /**
- * \brief Allocates a media buffer sized from the input media type.
+ * \brief Implementation of make_media_buffer; see the interface.
  */
 wil::com_ptr<IMFMediaBuffer> make_media_buffer(
 	IMFMediaType& input_media_type,
 	mf_time duration,
-	std::uint32_t minimal_length,
-	std::uint32_t minimal_alignment
+	std::uint32_t minimum_length,
+	std::uint32_t minimum_alignment
 ) {
 	wil::com_ptr<IMFMediaBuffer> buffer{};
 	THROW_IF_FAILED(MFCreateMediaBufferFromMediaType(
 		&input_media_type,
 		duration.count(),
-		minimal_length,
-		minimal_alignment,
+		minimum_length,
+		minimum_alignment,
 		std::out_ptr(buffer)
 	));
 	return buffer;

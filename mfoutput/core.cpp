@@ -8,7 +8,6 @@
 
 module;
 
-#define NOMINMAX
 #include <Windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -23,10 +22,7 @@ module;
 #include <wil/resource.h>
 #include <wil/result_macros.h>
 
-#define WINRT_LEAN_AND_MEAN
 #include <winrt/base.h>
-
-#include <chrono>
 
 #pragma comment(lib, "Mfplat")
 #pragma comment(lib, "Mfreadwrite")
@@ -53,6 +49,7 @@ using mfoutput::media_types::get_average_time_per_frame;
 using mfoutput::media_types::get_pcm_block_alignment;
 using mfoutput::media_types::make_audio_output_media_type;
 using mfoutput::media_types::make_input_media_types;
+using mfoutput::media_types::make_guid_string;
 using mfoutput::media_types::make_media_buffer;
 using mfoutput::media_types::make_sink_writer;
 using mfoutput::media_types::make_video_output_media_type;
@@ -308,7 +305,7 @@ struct output_session {
 	/**
 	 * \brief Best-effort Finalize for the scope-guard path; never throws.
 	 */
-	void abort(LOG_HANDLE& logger) const noexcept;
+	void abort(LOG_HANDLE& logger) noexcept;
 };
 
 /**
@@ -362,8 +359,8 @@ output_request::output_request(const OUTPUT_INFO& info):
  * \brief Output codec for an extension: HEVC or H.264 for MP4 by
  * preference, VC-1 for WMV, H.264 as the fallback.
  */
-constexpr winrt::guid get_suitable_output_video_format_guid(const output_request& request, bool is_hevc_preferable) {
-	if (request.is_mp4) [[likely]] return is_hevc_preferable ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+constexpr winrt::guid get_suitable_output_video_format_guid(const output_request& request, bool prefers_hevc) {
+	if (request.is_mp4) [[likely]] return prefers_hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
 	if (request.is_asf) return MFVideoFormat_WVC1;
 	return MFVideoFormat_H264;
 }
@@ -397,7 +394,7 @@ output_session make_session(
 	std::optional<winrt::guid> output_video_format;
 
 	if (request.has_video and not request.is_audio_extension)
-		output_video_format = get_suitable_output_video_format_guid(request, configuration.is_hevc_preferable);
+		output_video_format = get_suitable_output_video_format_guid(request, configuration.prefers_hevc);
 
 	media_stream_set streams{ make_input_media_types(
 		request.has_video and output_video_format.has_value()
@@ -426,18 +423,26 @@ output_session make_session(
 		)
 	};
 	wil::com_ptr<IMFSinkWriter> const& sink_writer{ target.sink_writer };
+	auto temp_cleanup{ wil::scope_exit([&] {
+		target.sink_writer.reset();
+		target.byte_stream.reset();
+		std::error_code ignored{};
+		std::filesystem::remove(target.temp_path, ignored);
+	}) };
 
 	configure_streams(*sink_writer, configuration.video_quality, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_asf);
 
 	THROW_IF_FAILED(sink_writer->BeginWriting());
 
-	return {
+	output_session session{
 		.sink_writer = std::move(target.sink_writer),
 		.byte_stream = std::move(target.byte_stream),
 		.temp_path = std::move(target.temp_path),
 		.callback = std::move(callback),
 		.streams = std::move(streams)
 	};
+	temp_cleanup.release();
+	return session;
 }
 
 bool output_session::write_video(const output_request& request, std::int32_t frame, bool is_accelerated) {
@@ -545,7 +550,7 @@ HRESULT output_session::finalize() const {
 	return callback->finalize_status.load();
 }
 
-void output_session::abort(LOG_HANDLE& logger) const noexcept {
+void output_session::abort(LOG_HANDLE& logger) noexcept {
 	try {
 		logger.info(&logger, L"Aborting...");
 		const HRESULT hr{ finalize() };
@@ -561,6 +566,8 @@ void output_session::abort(LOG_HANDLE& logger) const noexcept {
 			).data());
 		} catch (...) {}
 	}
+	sink_writer.reset();
+	byte_stream.reset();
 }
 
 /**
@@ -578,7 +585,7 @@ inline wil::unique_call<decltype(&::MFShutdown), ::MFShutdown> MFStartup(DWORD f
 void log_configuration(const configure::output_configuration& configuration, LOG_HANDLE& logger) {
 	logger.info(&logger, std::format(
 		L"MP4 video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
-		configuration.is_hevc_preferable ? L"HEVC" : L"H.264",
+		configuration.prefers_hevc ? L"HEVC" : L"H.264",
 		configuration.video_quality,
 		(1 << 5) * (3 + std::to_underlying(configuration.audio_bit_rate)),
 		configuration.is_accelerated
@@ -604,17 +611,17 @@ bool output_file(
 		auto com_cleanup{ wil::CoInitializeEx() };
 		auto mf_cleanup{ MFStartup() };
 
-		GUID staging_id{};
-		THROW_IF_FAILED(CoCreateGuid(&staging_id));
 		const std::filesystem::path staging_path{
 			std::filesystem::path{ request.savefile }.replace_extension(
-				std::format(L".{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}.tmp",
-					staging_id.Data1, staging_id.Data2, staging_id.Data3,
-					staging_id.Data4[0], staging_id.Data4[1], staging_id.Data4[2], staging_id.Data4[3],
-					staging_id.Data4[4], staging_id.Data4[5], staging_id.Data4[6], staging_id.Data4[7]))
+				std::format(L".{}.tmp", make_guid_string()))
 		};
 		{
-			std::ofstream staging_probe{ staging_path, std::ios::binary | std::ios::trunc };
+			// Exclusive creation: never truncate an existing file, and
+			// fail before encoding when the output location is unwritable.
+			const wil::unique_hfile staging_probe{ CreateFileW(
+				staging_path.c_str(), GENERIC_WRITE, 0, nullptr,
+				CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr
+			) };
 			if (not staging_probe)
 				throw std::runtime_error{ "The output location is not writable." };
 		}
@@ -624,11 +631,21 @@ bool output_file(
 		}) };
 
 		output_session session{ make_session(request, configuration, logger) };
-		auto deferred_abort{ wil::scope_exit([&] { session.abort(logger); }) };
+		// Declared before deferred_abort so it runs after abort() has
+		// finalized and released the sink writer and byte stream.
 		auto temp_cleanup{ wil::scope_exit([&] {
-			std::error_code ignored{};
-			std::filesystem::remove(session.temp_path, ignored);
+			std::error_code remove_error{};
+			std::filesystem::remove(session.temp_path, remove_error);
+			if (remove_error) {
+				try {
+					logger.warn(&logger, std::format(
+						L"Could not remove the temporary file. ({})",
+						winrt::to_hstring(remove_error.message())
+					).data());
+				} catch (...) {}
+			}
 		}) };
+		auto deferred_abort{ wil::scope_exit([&] { session.abort(logger); }) };
 
 		log_configuration(configuration, logger);
 

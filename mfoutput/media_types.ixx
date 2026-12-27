@@ -8,7 +8,6 @@
 
 module;
 
-#define NOMINMAX
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
@@ -18,7 +17,6 @@ module;
 #include <wil/com.h>
 #include <wil/stl.h>
 
-#define WINRT_LEAN_AND_MEAN
 #include <winrt/base.h>
 
 #include <chrono>
@@ -35,7 +33,7 @@ export {
 	 * \brief Audio bit rate choices; the enumerator value is the stored
 	 * index and the dialog combo-box position.
 	 */
-	enum struct audio_bit_rates {
+	enum struct audio_bit_rate_choice {
 		kbps_96,
 		kbps_128,
 		kbps_160,
@@ -55,7 +53,7 @@ export {
 	 */
 	struct frame_rate {
 		std::uint32_t rate{};
-		std::uint32_t scale{};
+		std::uint32_t scale{ 1 };
 	};
 
 	/**
@@ -99,19 +97,19 @@ export {
 	/**
 	 * \brief Bytes per interleaved PCM sample frame.
 	 */
-	constexpr std::uint32_t get_pcm_block_alignment(std::uint32_t audio_ch) {
-		return (audio_ch * 16) / 8;
+	[[nodiscard]] constexpr std::uint32_t get_pcm_block_alignment(std::uint32_t channel_count) noexcept {
+		return (channel_count * 16) / 8;
 	}
 
 	/**
 	 * \brief Duration of one frame at the media type frame rate.
 	 */
-	mf_time get_average_time_per_frame(IMFMediaType& media_type);
+	[[nodiscard]] mf_time get_average_time_per_frame(IMFMediaType& media_type);
 
 	/**
 	 * \brief Builds the input media types for the media actually present.
 	 */
-	media_stream_set make_input_media_types(
+	[[nodiscard]] media_stream_set make_input_media_types(
 		std::optional<video_input> video,
 		std::optional<audio_input> audio,
 		bool is_accelerated,
@@ -121,7 +119,7 @@ export {
 	/**
 	 * \brief Builds the encoded video output media type matching the input.
 	 */
-	wil::com_ptr<IMFMediaType> make_video_output_media_type(
+	[[nodiscard]] wil::com_ptr<IMFMediaType> make_video_output_media_type(
 		IMFMediaType& input_media_type,
 		const winrt::guid& output_video_format,
 		LOG_HANDLE& logger
@@ -131,11 +129,16 @@ export {
 	 * \brief Builds the encoded audio output media type: WMA for ASF,
 	 * AAC otherwise. \p output_bit_rate selects the kbps choice.
 	 */
-	wil::com_ptr<IMFMediaType> make_audio_output_media_type(
+	[[nodiscard]] wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 		IMFMediaType& input_media_type,
-		audio_bit_rates output_bit_rate,
+		audio_bit_rate_choice output_bit_rate,
 		bool is_asf
 	);
+
+	/**
+	 * \brief A fresh GUID as text, for naming temporary files.
+	 */
+	[[nodiscard]] std::wstring make_guid_string();
 
 	/**
 	 * \brief Sink writer writing to a temporary file, with the byte
@@ -151,7 +154,7 @@ export {
 	 * \brief Creates the sink writer writing to a temporary file; the
 	 * output name only selects the container type.
 	 */
-	sink_writer_target make_sink_writer(
+	[[nodiscard]] sink_writer_target make_sink_writer(
 		wil::zwstring_view output_name,
 		bool is_accelerated,
 		IMFSinkWriterCallback& callback,
@@ -175,11 +178,11 @@ export {
 	/**
 	 * \brief Allocates a media buffer sized from the input media type.
 	 */
-	wil::com_ptr<IMFMediaBuffer> make_media_buffer(
+	[[nodiscard]] wil::com_ptr<IMFMediaBuffer> make_media_buffer(
 		IMFMediaType& input_media_type,
 		mf_time duration,
-		std::uint32_t minimal_length = 0,
-		std::uint32_t minimal_alignment = MF_32_BYTE_ALIGNMENT
+		std::uint32_t minimum_length = 0,
+		std::uint32_t minimum_alignment = MF_32_BYTE_ALIGNMENT
 	);
 }
 
