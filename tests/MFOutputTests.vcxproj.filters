@@ -16,16 +16,16 @@
     <ClCompile Include="frame_conversion_tests.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\mfop.frame_conversion.cpp">
+    <ClCompile Include="..\mfoutput\frame_conversion.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\mfop.frame_conversion.ixx">
+    <ClCompile Include="..\mfoutput\frame_conversion.ixx">
       <Filter>モジュール ファイル</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\mfop.mp4_fast_start.cpp">
+    <ClCompile Include="..\mfoutput\mp4_fast_start.cpp">
       <Filter>ソース ファイル</Filter>
     </ClCompile>
-    <ClCompile Include="..\src\mfop.mp4_fast_start.ixx">
+    <ClCompile Include="..\mfoutput\mp4_fast_start.ixx">
       <Filter>モジュール ファイル</Filter>
     </ClCompile>
   </ItemGroup>

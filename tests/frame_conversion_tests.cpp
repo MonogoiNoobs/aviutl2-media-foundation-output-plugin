@@ -3,7 +3,7 @@
  * \year		2025-2026
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
  * \file
- * \brief Tests for mfop::frame_conversion.
+ * \brief Tests for mfoutput::frame_conversion.
  */
 
 #include <CppUnitTest.h>
@@ -21,12 +21,12 @@
 
 #pragma comment(lib, "Mfplat")
 
-import mfop.frame_conversion;
+import mfoutput.frame_conversion;
 
 import std;
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
-using namespace mfop::frame_conversion;
+using namespace mfoutput::frame_conversion;
 
 namespace {
 

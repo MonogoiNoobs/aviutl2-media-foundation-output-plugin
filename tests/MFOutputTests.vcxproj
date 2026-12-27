@@ -69,10 +69,10 @@
   <ItemGroup>
     <ClCompile Include="mp4_fast_start_tests.cpp" />
     <ClCompile Include="frame_conversion_tests.cpp" />
-    <ClCompile Include="..\src\mfop.frame_conversion.cpp" />
-    <ClCompile Include="..\src\mfop.frame_conversion.ixx" />
-    <ClCompile Include="..\src\mfop.mp4_fast_start.cpp" />
-    <ClCompile Include="..\src\mfop.mp4_fast_start.ixx" />
+    <ClCompile Include="..\mfoutput\frame_conversion.cpp" />
+    <ClCompile Include="..\mfoutput\frame_conversion.ixx" />
+    <ClCompile Include="..\mfoutput\mp4_fast_start.cpp" />
+    <ClCompile Include="..\mfoutput\mp4_fast_start.ixx" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets" />

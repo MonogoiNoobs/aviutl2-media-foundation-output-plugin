@@ -8,9 +8,9 @@
 
 /**
  * \brief The public partitions are re-exported. MP4 fast-start lives
- * in its own module, mfop.mp4_fast_start, so the tests can import it
+ * in its own module, mfoutput.mp4_fast_start, so the tests can import it
  * without the rest of this module.
  */
-export module mfop;
+export module mfoutput;
 export import :core;
 export import :configure;

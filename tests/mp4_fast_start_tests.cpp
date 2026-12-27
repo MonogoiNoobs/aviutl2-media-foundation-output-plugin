@@ -3,12 +3,12 @@
  * \year		2025-2026
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
  * \file
- * \brief Tests for mfop::mp4_fast_start::relocate_moov_before_mdat.
+ * \brief Tests for mfoutput::mp4_fast_start::relocate_moov_before_mdat.
  */
 
 #include <CppUnitTest.h>
 
-import mfop.mp4_fast_start;
+import mfoutput.mp4_fast_start;
 
 import std;
 
@@ -170,7 +170,7 @@ public:
 		const auto original{ concat({ ftyp(), mdat(64), moov }) };
 		const temp_file file{ "stco", original };
 
-		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(original.size(), result.size(), L"size preserved");
 		Assert::IsTrue(type_at(result, ftyp().size(), std::array{ 'm', 'o', 'o', 'v' }),
@@ -189,7 +189,7 @@ public:
 		const auto original{ concat({ ftyp(), mdat(32), moov }) };
 		const temp_file file{ "co64", original };
 
-		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(0x1'0000'0000ULL + moov.size(),
 			read_be_at<std::uint64_t>(result, first_entry_offset()), L"entry shifted");
@@ -200,7 +200,7 @@ public:
 		const auto original{ concat({ ftyp(), moov_with(chunk_offsets(false, { 100 })), mdat(64) }) };
 		const temp_file file{ "already", original };
 
-		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
 	}
 
@@ -213,7 +213,7 @@ public:
 		const auto original{ concat({ ftyp(), mdat(64), moov }) };
 		const temp_file file{ "largesize", original };
 
-		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(original.size(), result.size(), L"size preserved");
 		// The 64-bit header makes the entry sit 8 bytes later than usual.
@@ -230,7 +230,7 @@ public:
 		const auto original{ concat({ ftyp(), mdat(64), moov }) };
 		const temp_file file{ "openended", original };
 
-		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(original.size(), result.size(), L"size preserved");
 		Assert::AreEqual(static_cast<std::uint32_t>(100 + moov.size()),
@@ -241,7 +241,7 @@ public:
 		const auto original{ concat({ ftyp(), mdat(64) }) };
 		const temp_file file{ "nomoov", original };
 
-		Assert::IsFalse(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsFalse(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
 	}
 
@@ -250,7 +250,7 @@ public:
 		original.resize(original.size() - 10);
 		const temp_file file{ "truncated", original };
 
-		Assert::IsFalse(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsFalse(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
 		check_no_leftovers(file.path);
 	}
@@ -262,7 +262,7 @@ public:
 		}) };
 		const temp_file file{ "overflow", original };
 
-		Assert::IsFalse(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsFalse(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
 		check_no_leftovers(file.path);
 	}
@@ -278,7 +278,7 @@ public:
 		}) };
 		const temp_file file{ "badcount", original };
 
-		Assert::IsFalse(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsFalse(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
 	}
 };
