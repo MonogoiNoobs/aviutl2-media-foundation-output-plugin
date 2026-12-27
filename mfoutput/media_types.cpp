@@ -42,24 +42,21 @@ constexpr std::uint32_t audio_bits_per_sample{ 16 };
 /** \brief Nominal video bit rate handed to the encoder, in bits per second. */
 constexpr std::uint32_t nominal_video_bit_rate{ 12'000'000 };
 
-/** \brief Audio bytes per second for the first bit-rate choice. */
-constexpr std::uint32_t audio_bytes_per_second_base{ 12'000 };
-
-/** \brief Audio bytes per second added by each bit-rate step. */
-constexpr std::uint32_t audio_bytes_per_second_step{ 4'000 };
+/** \brief Bits per byte, for converting kbps to bytes per second. */
+constexpr std::uint32_t bits_per_byte{ 8 };
 
 /**
  * \brief Extracts the FourCC from a Media Foundation video format GUID.
  */
-constexpr std::uint32_t get_fourcc(const winrt::guid& video_format) {
+constexpr std::uint32_t get_fourcc(const winrt::guid& video_format) noexcept {
 	return video_format.Data1;
 }
 
 /**
  * \brief Input pixel format: NV12 for the hardware path, YUY2 otherwise.
  */
-constexpr winrt::guid get_suitable_input_video_format(bool is_accelerated) {
-	return is_accelerated ? MFVideoFormat_NV12 : MFVideoFormat_YUY2;
+constexpr winrt::guid get_suitable_input_video_format(acceleration acceleration_mode) noexcept {
+	return acceleration_mode == acceleration::hardware ? MFVideoFormat_NV12 : MFVideoFormat_YUY2;
 }
 
 /**
@@ -166,8 +163,8 @@ void enable_quality_vbr(IMFAttributes& attributes, std::uint32_t quality) {
 void set_color_space(IMFMediaType& media_type, std::size_t height, LOG_HANDLE* announce_to = nullptr) {
 	THROW_IF_FAILED(media_type.SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235));
 
-	static constexpr auto is_4k{ [](std::size_t h) -> bool { return h >= 2160; } };
-	static constexpr auto is_sd{ [](std::size_t h) -> bool { return h < 720; } };
+	static constexpr auto is_4k{ [](std::size_t h) noexcept -> bool { return h >= 2160; } };
+	static constexpr auto is_sd{ [](std::size_t h) noexcept -> bool { return h < 720; } };
 
 	if (is_sd(height)) [[unlikely]] {
 		if (announce_to) announce_to->info(announce_to, L"Color space desires BT.601.");
@@ -190,13 +187,13 @@ void set_color_space(IMFMediaType& media_type, std::size_t height, LOG_HANDLE* a
 /**
  * \brief Builds the uncompressed video input media type.
  */
-wil::com_ptr<IMFMediaType> make_video_input_media_type(video_resolution size, frame_rate fps, bool is_accelerated) {
-	wil::com_ptr<IMFMediaType> input_video_media_type{ make_media_type() };
+wil::com_ptr<IMFMediaType> make_video_input_media_type(video_resolution size, frame_rate fps, acceleration acceleration_mode) {
+	const wil::com_ptr<IMFMediaType> input_video_media_type{ make_media_type() };
 
 	const auto [width, height] { size };
 	const auto [rate, scale] { fps };
 	THROW_IF_FAILED(input_video_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
-	THROW_IF_FAILED(input_video_media_type->SetGUID(MF_MT_SUBTYPE, get_suitable_input_video_format(is_accelerated)));
+	THROW_IF_FAILED(input_video_media_type->SetGUID(MF_MT_SUBTYPE, get_suitable_input_video_format(acceleration_mode)));
 	THROW_IF_FAILED(input_video_media_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
 	THROW_IF_FAILED(input_video_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, 1u));
 	THROW_IF_FAILED(MFSetAttributeSize(input_video_media_type.get(), MF_MT_FRAME_SIZE, width, height));
@@ -213,8 +210,8 @@ wil::com_ptr<IMFMediaType> make_video_input_media_type(video_resolution size, fr
  * ASF output additionally needs the block alignment and average
  * byte rate spelled out.
  */
-wil::com_ptr<IMFMediaType> make_audio_input_media_type(std::uint32_t channel_count, std::uint32_t sampling_rate, bool is_asf) {
-	wil::com_ptr<IMFMediaType> input_audio_media_type{ make_media_type() };
+wil::com_ptr<IMFMediaType> make_audio_input_media_type(std::uint32_t channel_count, std::uint32_t sampling_rate, container_kind container) {
+	const wil::com_ptr<IMFMediaType> input_audio_media_type{ make_media_type() };
 
 	THROW_IF_FAILED(input_audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
 	THROW_IF_FAILED(input_audio_media_type->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM));
@@ -223,7 +220,7 @@ wil::com_ptr<IMFMediaType> make_audio_input_media_type(std::uint32_t channel_cou
 	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, channel_count));
 	THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, 1u));
 
-	if (is_asf) {
+	if (container == container_kind::asf) {
 		const std::uint32_t block_alignment{ get_pcm_block_alignment(channel_count) };
 		THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, block_alignment));
 		THROW_IF_FAILED(input_audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, block_alignment * sampling_rate));
@@ -239,22 +236,22 @@ wil::com_ptr<IMFMediaType> make_audio_input_media_type(std::uint32_t channel_cou
 media_stream_set make_input_media_types(
 	std::optional<video_input> video,
 	std::optional<audio_input> audio,
-	bool is_accelerated,
-	bool is_asf
+	acceleration acceleration_mode,
+	container_kind container
 ) {
 	media_stream_set result;
 	if (video.has_value()) {
 		result.video = media_stream{ .input_media_type = make_video_input_media_type(
 			video->size,
 			video->fps,
-			is_accelerated
+			acceleration_mode
 		) };
 	}
 	if (audio.has_value()) {
 		result.audio = media_stream{ .input_media_type = make_audio_input_media_type(
 			audio->channel_count,
 			audio->sampling_rate,
-			is_asf
+			container
 		) };
 	}
 	return result;
@@ -265,9 +262,11 @@ media_stream_set make_input_media_types(
  * hardware acceleration is on.
  */
 wil::com_ptr<IMFAttributes> make_sink_writer_attributes(
-	bool is_accelerated, IMFSinkWriterCallback& callback, LOG_HANDLE& logger
+	acceleration acceleration_mode, IMFSinkWriterCallback& callback, LOG_HANDLE& logger
 ) {
 	wil::com_ptr<IMFAttributes> attributes{};
+	// Capacity is the initial allocation: two attributes always
+	// (callback, throttling) plus two more on the hardware path.
 	THROW_IF_FAILED(MFCreateAttributes(std::out_ptr(attributes), 4));
 
 	// The callback makes Finalize asynchronous and reports stream
@@ -276,9 +275,9 @@ wil::com_ptr<IMFAttributes> make_sink_writer_attributes(
 	THROW_IF_FAILED(attributes->SetUnknown(MF_SINK_WRITER_ASYNC_CALLBACK, &callback));
 	THROW_IF_FAILED(attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, 1u));
 
-	if (is_accelerated) {
-		wil::com_ptr<ID3D11Device> d3d_device{ make_d3d11_device() };
-		wil::com_ptr<IMFDXGIDeviceManager> d3d_manager{ make_d3d_manager(*d3d_device, logger) };
+	if (acceleration_mode == acceleration::hardware) {
+		const wil::com_ptr<ID3D11Device> d3d_device{ make_d3d11_device() };
+		const wil::com_ptr<IMFDXGIDeviceManager> d3d_manager{ make_d3d_manager(*d3d_device, logger) };
 		THROW_IF_FAILED(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1u));
 		THROW_IF_FAILED(attributes->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
 	}
@@ -302,12 +301,12 @@ std::wstring make_guid_string() {
  */
 sink_writer_target make_sink_writer(
 	wil::zwstring_view output_name,
-	bool is_accelerated,
+	acceleration acceleration_mode,
 	IMFSinkWriterCallback& callback,
 	LOG_HANDLE& logger
 ) {
 	const wil::com_ptr<IMFAttributes> sink_writer_attributes{
-		make_sink_writer_attributes(is_accelerated, callback, logger)
+		make_sink_writer_attributes(acceleration_mode, callback, logger)
 	};
 
 	const std::filesystem::path temp_path{
@@ -338,10 +337,8 @@ sink_writer_target make_sink_writer(
 	);
 
 	temp_cleanup.release();
-	return {
-		.sink_writer = std::move(sink_writer),
-		.byte_stream = std::move(byte_stream),
-		.temp_path = temp_path
+	return sink_writer_target{
+		std::move(sink_writer), std::move(byte_stream), temp_path
 	};
 }
 
@@ -407,14 +404,14 @@ std::uint32_t configure_output(
 wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 	IMFMediaType& input_media_type,
 	audio_bit_rate_choice output_bit_rate,
-	bool is_asf
+	container_kind container
 ) {
 	const wil::com_ptr<IMFMediaType> audio_media_type{ make_media_type() };
 
 	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
-	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_SUBTYPE, is_asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
+	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_SUBTYPE, container == container_kind::asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
 	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2)));
-	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio_bytes_per_second_base + gsl::narrow<std::uint32_t>(std::to_underlying(output_bit_rate)) * audio_bytes_per_second_step));
+	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio_bit_rate_kbps(output_bit_rate) * 1'000 / bits_per_byte));
 	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)));
 	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
 
@@ -433,6 +430,8 @@ void configure_video_input(
 	IMFMediaType& input_video_media_type
 ) {
 	wil::com_ptr<IMFAttributes> encoder_attributes{};
+	// Capacity covers the widest branch: H.264 sets five
+	// attributes, HEVC four, VC-1 four.
 	THROW_IF_FAILED(MFCreateAttributes(std::out_ptr(encoder_attributes), 5));
 
 	switch (get_fourcc(output_video_format)) {
@@ -463,12 +462,13 @@ void configure_audio_input(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t index,
 	std::uint32_t quality,
-	bool is_asf,
+	container_kind container,
 	IMFMediaType& input_audio_media_type
 ) {
 	wil::com_ptr<IMFAttributes> encoder_attributes{};
 
-	if (is_asf) {
+	if (container == container_kind::asf) {
+		// enable_quality_vbr sets exactly three attributes.
 		THROW_IF_FAILED(MFCreateAttributes(std::out_ptr(encoder_attributes), 3));
 		enable_quality_vbr(*encoder_attributes, quality);
 	}
@@ -501,10 +501,10 @@ std::uint32_t configure_audio_stream(
 	std::uint32_t quality,
 	IMFMediaType& input_media_type,
 	IMFMediaType& output_media_type,
-	bool is_asf
+	container_kind container
 ) {
 	const std::uint32_t index{ configure_output(sink_writer, output_media_type) };
-	configure_audio_input(sink_writer, index, quality, is_asf, input_media_type);
+	configure_audio_input(sink_writer, index, quality, container, input_media_type);
 	return index;
 }
 
@@ -518,14 +518,14 @@ void configure_streams(
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,
 	const std::optional<winrt::guid>& output_video_format,
-	bool is_asf
+	container_kind container
 ) {
 	if (streams.video.has_value() and output_video_media_type.has_value() and output_video_format.has_value()) {
 		streams.video->index = configure_video_stream(sink_writer, quality, *streams.video->input_media_type, *output_video_media_type.value(), output_video_format.value());
 	}
 
 	if (streams.audio.has_value() and output_audio_media_type.has_value()) {
-		streams.audio->index = configure_audio_stream(sink_writer, quality, *streams.audio->input_media_type, *output_audio_media_type.value(), is_asf);
+		streams.audio->index = configure_audio_stream(sink_writer, quality, *streams.audio->input_media_type, *output_audio_media_type.value(), container);
 	}
 }
 

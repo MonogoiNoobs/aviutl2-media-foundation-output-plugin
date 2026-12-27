@@ -4,6 +4,16 @@
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
  * \file
  * \brief Interface of the mfoutput.media_types module.
+ *
+ * Every function here except get_pcm_block_alignment throws on
+ * failure (wil::ResultException for HRESULT failures). Callers must
+ * have COM initialized and Media Foundation started (MFStartup)
+ * before calling, and must keep both alive while the returned
+ * objects are in use. The acceleration and container_kind passed
+ * across the calls of one output run must agree with each other;
+ * nothing here checks that. Supported output extensions are .mp4
+ * and .m4a (MP4) and .wmv and .wma (ASF); anything else takes the
+ * MP4 side.
  */
 
 module;
@@ -30,6 +40,23 @@ namespace mfoutput::media_types {
 
 export {
 	/**
+	 * \brief Whether encoding uses the D3D11 hardware transform path.
+	 */
+	enum struct acceleration {
+		software,
+		hardware
+	};
+
+	/**
+	 * \brief Output container family: MP4 (AAC/H.264/HEVC) or ASF
+	 * (WMA/VC-1). Extensions outside both take the MP4 side.
+	 */
+	enum struct container_kind {
+		mp4,
+		asf
+	};
+
+	/**
 	 * \brief Audio bit rate choices; the enumerator value is the stored
 	 * index and the dialog combo-box position.
 	 */
@@ -41,19 +68,27 @@ export {
 	};
 
 	/**
+	 * \brief Bit rate of a choice in kbps; the one place the
+	 * enumerator-to-rate mapping is spelled out.
+	 */
+	[[nodiscard]] constexpr std::uint32_t audio_bit_rate_kbps(audio_bit_rate_choice choice) noexcept {
+		return 32u * (3u + static_cast<std::uint32_t>(choice));
+	}
+
+	/**
 	 * \brief Video frame size in pixels.
 	 */
 	struct video_resolution {
-		std::uint32_t width{};
-		std::uint32_t height{};
+		std::uint32_t width;
+		std::uint32_t height;
 	};
 
 	/**
 	 * \brief Frame rate as the rational rate/scale.
 	 */
 	struct frame_rate {
-		std::uint32_t rate{};
-		std::uint32_t scale{ 1 };
+		std::uint32_t rate;
+		std::uint32_t scale;
 	};
 
 	/**
@@ -90,8 +125,8 @@ export {
 	 * \brief Audio input description for make_input_media_types.
 	 */
 	struct audio_input {
-		std::uint32_t channel_count{};
-		std::uint32_t sampling_rate{};
+		std::uint32_t channel_count;
+		std::uint32_t sampling_rate;
 	};
 
 	/**
@@ -112,8 +147,8 @@ export {
 	[[nodiscard]] media_stream_set make_input_media_types(
 		std::optional<video_input> video,
 		std::optional<audio_input> audio,
-		bool is_accelerated,
-		bool is_asf
+		acceleration acceleration_mode,
+		container_kind container
 	);
 
 	/**
@@ -132,7 +167,7 @@ export {
 	[[nodiscard]] wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 		IMFMediaType& input_media_type,
 		audio_bit_rate_choice output_bit_rate,
-		bool is_asf
+		container_kind container
 	);
 
 	/**
@@ -148,6 +183,36 @@ export {
 		wil::com_ptr<IMFSinkWriter> sink_writer;
 		wil::com_ptr<IMFByteStream> byte_stream;
 		std::filesystem::path temp_path;
+
+		sink_writer_target(
+			wil::com_ptr<IMFSinkWriter> sink_writer_in,
+			wil::com_ptr<IMFByteStream> byte_stream_in,
+			std::filesystem::path temp_path_in
+		) noexcept:
+			sink_writer{ std::move(sink_writer_in) },
+			byte_stream{ std::move(byte_stream_in) },
+			temp_path{ std::move(temp_path_in) } {}
+
+		sink_writer_target(const sink_writer_target&) = delete;
+		sink_writer_target& operator=(const sink_writer_target&) = delete;
+
+		// Moving transfers the removal duty: the source temp_path is
+		// emptied so only the destination owner deletes the file.
+		sink_writer_target(sink_writer_target&& other) noexcept:
+			sink_writer{ std::move(other.sink_writer) },
+			byte_stream{ std::move(other.byte_stream) },
+			temp_path{ std::move(other.temp_path) } {
+			other.temp_path.clear();
+		}
+		sink_writer_target& operator=(sink_writer_target&& other) noexcept {
+			if (this != &other) {
+				sink_writer = std::move(other.sink_writer);
+				byte_stream = std::move(other.byte_stream);
+				temp_path = std::move(other.temp_path);
+				other.temp_path.clear();
+			}
+			return *this;
+		}
 	};
 
 	/**
@@ -156,7 +221,7 @@ export {
 	 */
 	[[nodiscard]] sink_writer_target make_sink_writer(
 		wil::zwstring_view output_name,
-		bool is_accelerated,
+		acceleration acceleration_mode,
 		IMFSinkWriterCallback& callback,
 		LOG_HANDLE& logger
 	);
@@ -164,6 +229,10 @@ export {
 	/**
 	 * \brief Configures whichever of the video and audio streams exist,
 	 * recording their indexes in \p streams.
+	 *
+	 * \p quality is the 1-to-100 quality value: it always drives the
+	 * video encoder, and it drives the audio encoder only for ASF
+	 * (WMA quality VBR); AAC audio ignores it.
 	 */
 	void configure_streams(
 		IMFSinkWriter& sink_writer,
@@ -172,11 +241,16 @@ export {
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,
 		const std::optional<winrt::guid>& output_video_format,
-		bool is_asf
+		container_kind container
 	);
 
 	/**
 	 * \brief Allocates a media buffer sized from the input media type.
+	 *
+	 * \p duration sizes the buffer from the media type;
+	 * \p minimum_length (bytes, 0 for none) and \p minimum_alignment
+	 * (an MF alignment constant) are lower bounds passed through to
+	 * MFCreateMediaBufferFromMediaType.
 	 */
 	[[nodiscard]] wil::com_ptr<IMFMediaBuffer> make_media_buffer(
 		IMFMediaType& input_media_type,

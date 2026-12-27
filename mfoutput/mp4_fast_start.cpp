@@ -43,7 +43,7 @@ struct mp4_box {
  * \brief Reads a big-endian unsigned integer.
  */
 template<std::unsigned_integral UInt>
-constexpr UInt read_be(gsl::span<const unsigned char, sizeof(UInt)> bytes_span) {
+constexpr UInt read_be(gsl::span<const unsigned char, sizeof(UInt)> bytes_span) noexcept {
 	std::array<unsigned char, sizeof(UInt)> bytes{};
 	std::ranges::copy(bytes_span, bytes.begin());
 	const UInt value{ std::bit_cast<UInt>(bytes) };
@@ -58,7 +58,7 @@ constexpr UInt read_be(gsl::span<const unsigned char, sizeof(UInt)> bytes_span) 
  * \brief Writes a big-endian unsigned integer.
  */
 template<std::unsigned_integral UInt>
-constexpr void write_be(gsl::span<unsigned char, sizeof(UInt)> bytes_span, UInt value) {
+constexpr void write_be(gsl::span<unsigned char, sizeof(UInt)> bytes_span, UInt value) noexcept {
 	const UInt swapped{ std::endian::native == std::endian::big ? value : std::byteswap(value) };
 	const std::array<unsigned char, sizeof(UInt)> bytes{ std::bit_cast<std::array<unsigned char, sizeof(UInt)>>(swapped) };
 	std::ranges::copy(bytes, bytes_span.begin());
@@ -162,8 +162,11 @@ bool adjust_chunk_offsets(gsl::span<unsigned char> box, std::uint64_t delta) {
 /**
  * \brief Copies the byte range [\p begin, \p end) between streams.
  * \return False on a short read or a failed write.
+ * \throws std::out_of_range when \p begin is past \p end.
  */
 bool copy_range(std::ifstream& input, std::ofstream& output, std::uint64_t begin, std::uint64_t end) {
+	if (begin > end)
+		throw std::out_of_range{ "copy_range: begin is past end" };
 	std::vector<char> buffer(1024 * 1024);
 	input.seekg(gsl::narrow<std::streamoff>(begin));
 	std::uint64_t remaining{ end - begin };

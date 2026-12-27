@@ -79,8 +79,8 @@ __declspec(noalias) __declspec(spectre(nomitigation)) void deinterleave_row(
 /**
  * \brief Implementation of copy_frame; see the interface.
  */
-void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool is_nv12) {
-	wil::com_ptr<IMF2DBuffer2> video_2d_buffer{ wil::com_query<IMF2DBuffer2>(&buffer) };
+void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, pixel_format destination_format) {
+	const wil::com_ptr<IMF2DBuffer2> video_2d_buffer{ wil::com_query<IMF2DBuffer2>(&buffer) };
 
 	BYTE* scanline{};
 	BYTE* buffer_begin{};
@@ -92,7 +92,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 
 	const std::size_t width{ size.width };
 	const std::size_t height{ size.height };
-	if (width == 0 or height == 0 or pixels.size() != 2uz * width * height or (is_nv12 and (width % 2 != 0 or height % 2 != 0)))
+	if (width == 0 or height == 0 or pixels.size() != 2uz * width * height or (destination_format == pixel_format::nv12 and (width % 2 != 0 or height % 2 != 0)))
 		throw std::invalid_argument{ "Frame size does not match the format" };
 
 	[[gsl::suppress("type.1", justification: "Buffer extent is checked by address arithmetic on the locked 2D buffer")]]
@@ -139,7 +139,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 			);
 	} };
 
-	if (is_nv12) {
+	if (destination_format == pixel_format::nv12) {
 		// Convert YUY2 straight into the locked NV12 planes instead of
 		// building an intermediate frame and copying it over.
 		const std::mdspan<const unsigned char, std::dextents<std::size_t, 2>> src{

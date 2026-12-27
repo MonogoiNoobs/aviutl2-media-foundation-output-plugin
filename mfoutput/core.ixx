@@ -4,6 +4,11 @@
  * \author		Shion Yorigami <62567343+MonogoiNoobs@users.noreply.github.com>
  * \file
  * \brief Interface of the :core partition: the output entry point.
+ *
+ * Importers must include the AviUtl2 SDK headers
+ * (<aviutl2_sdk/output2.h> and <aviutl2_sdk/logger2.h>) themselves:
+ * OUTPUT_INFO and LOG_HANDLE come from the global module fragment
+ * and are not re-exported.
  */
 
 module;
@@ -33,6 +38,7 @@ export {
 	 *            borrowed for the duration of the call.
 	 * \param configuration Encoder settings chosen in the dialog.
 	 * \param logger Host logger for progress and error messages.
+	 *            Non-const because the SDK callbacks take LOG_HANDLE*.
 	 * \return True when the file was written and finalized.
 	 */
 	bool output_file(

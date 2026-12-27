@@ -24,11 +24,20 @@ export {
 	using byte_span = gsl::span<const unsigned char>;
 
 	/**
+	 * \brief Destination buffer layout for copy_frame: packed YUY2,
+	 * or NV12 planes the YUY2 frame is deinterleaved into.
+	 */
+	enum struct pixel_format {
+		yuy2,
+		nv12
+	};
+
+	/**
 	 * \brief Video frame size in pixels.
 	 */
 	struct frame_size {
-		std::uint32_t width{};
-		std::uint32_t height{};
+		std::uint32_t width;
+		std::uint32_t height;
 	};
 
 	/**
@@ -62,7 +71,7 @@ export {
 	 * \throws out_of_range When a plane would leave
 	 *         the locked buffer.
 	 */
-	void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool is_nv12);
+	void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, pixel_format destination_format);
 
 	/**
 	 * \brief Copies PCM bytes into the locked media buffer.

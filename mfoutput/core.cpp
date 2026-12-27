@@ -40,10 +40,14 @@ import std;
 
 
 using mfoutput::frame_conversion::byte_span;
+using mfoutput::frame_conversion::pixel_format;
 using mfoutput::frame_conversion::to_byte_span;
 using mfoutput::frame_conversion::writable_byte_span;
 
+using mfoutput::media_types::acceleration;
+using mfoutput::media_types::audio_bit_rate_kbps;
 using mfoutput::media_types::configure_streams;
+using mfoutput::media_types::container_kind;
 using mfoutput::media_types::frame_rate;
 using mfoutput::media_types::get_average_time_per_frame;
 using mfoutput::media_types::get_pcm_block_alignment;
@@ -80,6 +84,23 @@ constexpr std::chrono::milliseconds slot_poll_interval{ 1 };
 
 /** \brief Media Foundation time units per second. */
 constexpr std::int64_t mf_time_units_per_second{ 10'000'000 };
+
+/** \brief Preferred MP4 video codec from the configuration. */
+enum struct video_codec_preference {
+	h264,
+	hevc
+};
+
+/** \brief Whether write_audio reports progress to the host. */
+enum struct progress_reporting {
+	suppress,
+	report
+};
+
+/** \brief The stored acceleration flag as the typed choice. */
+constexpr acceleration to_acceleration(bool is_accelerated) noexcept {
+	return is_accelerated ? acceleration::hardware : acceleration::software;
+}
 
 
 /**
@@ -286,13 +307,13 @@ struct output_session {
 	 * \brief Encodes one video frame at its timestamp.
 	 * \return False when the host reports an abort.
 	 */
-	bool write_video(const output_request& request, std::int32_t frame, bool is_accelerated);
+	bool write_video(const output_request& request, std::int32_t frame, acceleration acceleration_mode);
 
 	/**
 	 * \brief Encodes the audio starting at the given sample position.
 	 * \return False when the host reports an abort.
 	 */
-	bool write_audio(const output_request& request, std::int32_t sample, bool report_progress, LOG_HANDLE& logger);
+	bool write_audio(const output_request& request, std::int32_t sample, progress_reporting progress, LOG_HANDLE& logger);
 
 	void end_video_segment();
 	void end_audio_segment();
@@ -359,8 +380,8 @@ output_request::output_request(const OUTPUT_INFO& info):
  * \brief Output codec for an extension: HEVC or H.264 for MP4 by
  * preference, VC-1 for WMV, H.264 as the fallback.
  */
-constexpr winrt::guid get_suitable_output_video_format_guid(const output_request& request, bool prefers_hevc) {
-	if (request.is_mp4) [[likely]] return prefers_hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+constexpr winrt::guid get_suitable_output_video_format_guid(const output_request& request, video_codec_preference preference) noexcept {
+	if (request.is_mp4) [[likely]] return preference == video_codec_preference::hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
 	if (request.is_asf) return MFVideoFormat_WVC1;
 	return MFVideoFormat_H264;
 }
@@ -394,7 +415,7 @@ output_session make_session(
 	std::optional<winrt::guid> output_video_format;
 
 	if (request.has_video and not request.is_audio_extension)
-		output_video_format = get_suitable_output_video_format_guid(request, configuration.prefers_hevc);
+		output_video_format = get_suitable_output_video_format_guid(request, configuration.prefers_hevc ? video_codec_preference::hevc : video_codec_preference::h264);
 
 	media_stream_set streams{ make_input_media_types(
 		request.has_video and output_video_format.has_value()
@@ -403,8 +424,8 @@ output_session make_session(
 		request.has_audio
 			? std::optional<media_types::audio_input>{ media_types::audio_input{ request.audio_channels, request.audio_rate } }
 			: std::nullopt,
-		configuration.is_accelerated,
-		request.is_asf
+		to_acceleration(configuration.is_accelerated),
+		request.is_asf ? container_kind::asf : container_kind::mp4
 	) };
 
 	std::optional<wil::com_ptr<IMFMediaType>> output_video_media_type;
@@ -413,12 +434,12 @@ output_session make_session(
 
 	std::optional<wil::com_ptr<IMFMediaType>> output_audio_media_type;
 	if (streams.audio.has_value())
-		output_audio_media_type = make_audio_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf);
+		output_audio_media_type = make_audio_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf ? container_kind::asf : container_kind::mp4);
 
 	winrt::com_ptr<sink_writer_callback> callback{ winrt::make_self<sink_writer_callback>(logger) };
 	sink_writer_target target{
 		make_sink_writer(
-			request.savefile.c_str(), configuration.is_accelerated,
+			request.savefile.c_str(), to_acceleration(configuration.is_accelerated),
 			*callback.as<IMFSinkWriterCallback>(), logger
 		)
 	};
@@ -430,7 +451,7 @@ output_session make_session(
 		std::filesystem::remove(target.temp_path, ignored);
 	}) };
 
-	configure_streams(*sink_writer, configuration.video_quality, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_asf);
+	configure_streams(*sink_writer, configuration.video_quality, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_asf ? container_kind::asf : container_kind::mp4);
 
 	THROW_IF_FAILED(sink_writer->BeginWriting());
 
@@ -445,7 +466,7 @@ output_session make_session(
 	return session;
 }
 
-bool output_session::write_video(const output_request& request, std::int32_t frame, bool is_accelerated) {
+bool output_session::write_video(const output_request& request, std::int32_t frame, acceleration acceleration_mode) {
 	if (request.is_aborted()) return false;
 
 	request.report_video_progress(frame);
@@ -463,7 +484,7 @@ bool output_session::write_video(const output_request& request, std::int32_t fra
 	const byte_span yuy2{ request.video_frame(frame) };
 	frame_conversion::copy_frame(
 		{ request.video_resolution.width, request.video_resolution.height },
-		*buffer, yuy2, is_accelerated
+		*buffer, yuy2, acceleration_mode == acceleration::hardware ? pixel_format::nv12 : pixel_format::yuy2
 	);
 
 	THROW_IF_FAILED(sample->SetSampleTime((video_duration * frame).count()));
@@ -478,12 +499,12 @@ bool output_session::write_video(const output_request& request, std::int32_t fra
  *         samples remain.
  */
 bool output_session::write_audio(
-	const output_request& request, std::int32_t sample_index, bool report_progress, LOG_HANDLE& logger
+	const output_request& request, std::int32_t sample_index, progress_reporting progress, LOG_HANDLE& logger
 ) {
 	const media_stream& audio_stream{ *streams.audio };
 	if (request.is_aborted()) return false;
 
-	if (report_progress) request.report_audio_progress(sample_index);
+	if (progress == progress_reporting::report) request.report_audio_progress(sample_index);
 
 	const byte_span audio_data{ request.audio_samples(sample_index) };
 	if (audio_data.empty()) {
@@ -582,12 +603,25 @@ inline wil::unique_call<decltype(&::MFShutdown), ::MFShutdown> MFStartup(DWORD f
 /**
  * \brief Logs the effective encoder settings for the run.
  */
-void log_configuration(const configure::output_configuration& configuration, LOG_HANDLE& logger) {
+void log_configuration(
+	const output_request& request,
+	const configure::output_configuration& configuration,
+	LOG_HANDLE& logger
+) {
+	// Report the format this run actually encodes, not the stored
+	// preference: ASF is always VC-1, audio-only runs have no video,
+	// and unknown extensions fall back to H.264.
+	const std::wstring_view effective_format{
+		not request.has_video or request.is_audio_extension ? L"none" :
+		request.is_asf ? L"VC-1" :
+		request.is_mp4 and configuration.prefers_hevc ? L"HEVC" :
+		L"H.264"
+	};
 	logger.info(&logger, std::format(
-		L"MP4 video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
-		configuration.prefers_hevc ? L"HEVC" : L"H.264",
+		L"Video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
+		effective_format,
 		configuration.video_quality,
-		(1 << 5) * (3 + std::to_underlying(configuration.audio_bit_rate)),
+		audio_bit_rate_kbps(configuration.audio_bit_rate),
 		configuration.is_accelerated
 	).data());
 }
@@ -611,6 +645,26 @@ bool output_file(
 		auto com_cleanup{ wil::CoInitializeEx() };
 		auto mf_cleanup{ MFStartup() };
 
+		// Fail before encoding when the existing output cannot be
+		// replaced or its volume has no free space at all.
+		{
+			const DWORD output_attributes{ GetFileAttributesW(request.savefile.c_str()) };
+			if (output_attributes != INVALID_FILE_ATTRIBUTES) {
+				if ((output_attributes bitand FILE_ATTRIBUTE_DIRECTORY) != 0)
+					throw std::runtime_error{ "The output path is a directory." };
+				if ((output_attributes bitand FILE_ATTRIBUTE_READONLY) != 0)
+					throw std::runtime_error{ "The output file is read-only." };
+			}
+			const std::filesystem::path output_directory{
+				std::filesystem::path{ request.savefile }.parent_path()
+			};
+			ULARGE_INTEGER free_bytes{};
+			if (GetDiskFreeSpaceExW(
+					output_directory.empty() ? L"." : output_directory.c_str(),
+					&free_bytes, nullptr, nullptr) and free_bytes.QuadPart == 0)
+				throw std::runtime_error{ "No free space on the output volume." };
+		}
+
 		const std::filesystem::path staging_path{
 			std::filesystem::path{ request.savefile }.replace_extension(
 				std::format(L".{}.tmp", make_guid_string()))
@@ -626,8 +680,16 @@ bool output_file(
 				throw std::runtime_error{ "The output location is not writable." };
 		}
 		auto staging_cleanup{ wil::scope_exit([&] {
-			std::error_code ignored{};
-			std::filesystem::remove(staging_path, ignored);
+			std::error_code remove_error{};
+			std::filesystem::remove(staging_path, remove_error);
+			if (remove_error) {
+				try {
+					logger.warn(&logger, std::format(
+						L"Could not remove the staging file. ({})",
+						winrt::to_hstring(remove_error.message())
+					).data());
+				} catch (...) {}
+			}
 		}) };
 
 		output_session session{ make_session(request, configuration, logger) };
@@ -647,7 +709,7 @@ bool output_file(
 		}) };
 		auto deferred_abort{ wil::scope_exit([&] { session.abort(logger); }) };
 
-		log_configuration(configuration, logger);
+		log_configuration(request, configuration, logger);
 
 		request.set_buffer_size(video_buffer_frames, audio_buffer_seconds);
 
@@ -684,11 +746,11 @@ bool output_file(
 			}() };
 
 			if (take_video and session.streams.video.has_value()) {
-				if (not session.write_video(request, frame, configuration.is_accelerated))
+				if (not session.write_video(request, frame, to_acceleration(configuration.is_accelerated)))
 					return false;
 				++frame;
 			} else if (session.streams.audio.has_value()) {
-				if (not session.write_audio(request, sample, not session.streams.video.has_value(), logger))
+				if (not session.write_audio(request, sample, session.streams.video.has_value() ? progress_reporting::suppress : progress_reporting::report, logger))
 					return false;
 				sample += gsl::narrow<std::int32_t>(request.audio_rate);
 			}
@@ -731,6 +793,17 @@ bool output_file(
 			session.temp_path, staging_path,
 			std::filesystem::copy_options::overwrite_existing
 		);
+		{
+			// Flush the copied contents before the rename, so the
+			// write-through move cannot publish a name whose data is
+			// still only in cache.
+			const wil::unique_hfile staging_file{ CreateFileW(
+				staging_path.c_str(), GENERIC_WRITE, 0, nullptr,
+				OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr
+			) };
+			THROW_LAST_ERROR_IF(not staging_file);
+			THROW_IF_WIN32_BOOL_FALSE(FlushFileBuffers(staging_file.get()));
+		}
 		THROW_IF_WIN32_BOOL_FALSE(MoveFileExW(
 			staging_path.c_str(), request.savefile.c_str(),
 			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
