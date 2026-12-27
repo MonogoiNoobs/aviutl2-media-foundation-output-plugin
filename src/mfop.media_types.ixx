@@ -34,7 +34,7 @@ export {
 	/**
 	 * \brief Video frame size in pixels.
 	 */
-	struct resolution {
+	struct video_resolution {
 		std::uint32_t width{};
 		std::uint32_t height{};
 	};
@@ -50,7 +50,7 @@ export {
 	/**
 	 * \brief One configured sink-writer stream and its input media type.
 	 */
-	struct stream {
+	struct media_stream {
 		std::uint32_t index{};
 		wil::com_ptr<IMFMediaType> input_media_type;
 	};
@@ -58,9 +58,9 @@ export {
 	/**
 	 * \brief The streams an output run uses; either side may be absent.
 	 */
-	struct stream_set {
-		std::optional<stream> video;
-		std::optional<stream> audio;
+	struct media_stream_set {
+		std::optional<media_stream> video;
+		std::optional<media_stream> audio;
 	};
 
 	/**
@@ -73,7 +73,7 @@ export {
 	 * \brief Video input description for make_input_media_types.
 	 */
 	struct video_input {
-		resolution size;
+		video_resolution size;
 		frame_rate fps;
 	};
 
@@ -100,7 +100,7 @@ export {
 	/**
 	 * \brief Builds the input media types for the media actually present.
 	 */
-	stream_set make_input_media_types(
+	media_stream_set make_input_media_types(
 		std::optional<video_input> video,
 		std::optional<audio_input> audio,
 		bool is_accelerated,
@@ -110,7 +110,7 @@ export {
 	/**
 	 * \brief Builds the encoded video output media type matching the input.
 	 */
-	wil::com_ptr<IMFMediaType> make_output_media_type(
+	wil::com_ptr<IMFMediaType> make_video_output_media_type(
 		IMFMediaType& input_media_type,
 		const winrt::guid& output_video_format,
 		LOG_HANDLE& logger
@@ -120,7 +120,7 @@ export {
 	 * \brief Builds the encoded audio output media type: WMA for ASF,
 	 * AAC otherwise. \p output_bit_rate indexes the kbps choices.
 	 */
-	wil::com_ptr<IMFMediaType> make_output_media_type(
+	wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 		IMFMediaType& input_media_type,
 		std::int32_t output_bit_rate,
 		bool is_asf
@@ -144,7 +144,7 @@ export {
 		IMFSinkWriter& sink_writer,
 		std::uint32_t quality,
 		std::int32_t output_bit_rate,
-		stream_set& streams,
+		media_stream_set& streams,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,
 		const std::optional<winrt::guid>& output_video_format,

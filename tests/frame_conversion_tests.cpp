@@ -39,15 +39,15 @@ namespace {
 std::vector<unsigned char> reference_row(const std::vector<unsigned char>& src, std::size_t width, std::size_t offset) {
 	std::vector<unsigned char> expected;
 	expected.reserve(width);
-	for (const std::size_t x : std::views::iota(0uz, width))
-		expected.push_back(src.at(2 * x + offset));
+	for (const std::size_t column : std::views::iota(0uz, width))
+		expected.push_back(src.at(2 * column + offset));
 	return expected;
 }
 
 void check_deinterleave(std::size_t width, std::size_t offset) {
 	std::vector<unsigned char> src(2 * width);
-	for (const std::size_t i : std::views::iota(0uz, src.size()))
-		src.at(i) = static_cast<unsigned char>(i * 7 + 3);
+	for (const std::size_t index : std::views::iota(0uz, src.size()))
+		src.at(index) = static_cast<unsigned char>(index * 7 + 3);
 
 	std::vector<unsigned char> dest(width, 0xEE);
 	if (width > 0) {

@@ -51,14 +51,15 @@ using mfop::media_types::configure_streams;
 using mfop::media_types::frame_rate;
 using mfop::media_types::get_average_time_per_frame;
 using mfop::media_types::get_pcm_block_alignment;
+using mfop::media_types::make_audio_output_media_type;
 using mfop::media_types::make_input_media_types;
 using mfop::media_types::make_media_buffer;
-using mfop::media_types::make_output_media_type;
 using mfop::media_types::make_sink_writer;
+using mfop::media_types::make_video_output_media_type;
+using mfop::media_types::media_stream;
+using mfop::media_types::media_stream_set;
 using mfop::media_types::mf_time;
-using mfop::media_types::resolution;
-using mfop::media_types::stream;
-using mfop::media_types::stream_set;
+using mfop::media_types::video_resolution;
 
 namespace mfop {
 
@@ -123,7 +124,7 @@ struct output_request {
 	bool is_audio_extension;
 	bool is_asf;
 	bool is_mp4;
-	resolution video_resolution;
+	video_resolution video_resolution;
 	frame_rate video_frame_rate;
 	std::uint32_t audio_channels;
 	std::uint32_t audio_rate;
@@ -253,7 +254,7 @@ struct sample_ring {
 struct output_session {
 	wil::com_ptr<IMFSinkWriter> sink_writer;
 	winrt::com_ptr<sink_writer_callback> callback;
-	stream_set streams;
+	media_stream_set streams;
 	sample_ring video_ring{ 64 };
 	sample_ring audio_ring{ 8 };
 	std::int64_t audio_submitted{};
@@ -291,8 +292,8 @@ struct output_session {
  */
 std::filesystem::path get_upper_extension(const std::filesystem::path& path) {
 	std::wstring extension{ path.extension().wstring() };
-	std::ranges::transform(extension, extension.begin(), [](wchar_t c) {
-		return std::toupper(c, std::locale::classic());
+	std::ranges::transform(extension, extension.begin(), [](wchar_t character) {
+		return std::toupper(character, std::locale::classic());
 	});
 	return extension;
 }
@@ -373,7 +374,7 @@ output_session make_session(
 	if (request.has_video and not request.is_audio_extension)
 		output_video_format = get_suitable_output_video_format_guid(request, configuration.is_hevc_preferable);
 
-	stream_set streams{ make_input_media_types(
+	media_stream_set streams{ make_input_media_types(
 		request.has_video and output_video_format.has_value()
 			? std::optional<media_types::video_input>{ media_types::video_input{ request.video_resolution, request.video_frame_rate } }
 			: std::nullopt,
@@ -386,11 +387,11 @@ output_session make_session(
 
 	std::optional<wil::com_ptr<IMFMediaType>> output_video_media_type;
 	if (streams.video.has_value() and output_video_format.has_value())
-		output_video_media_type = make_output_media_type(*streams.video->input_media_type, output_video_format.value(), logger);
+		output_video_media_type = make_video_output_media_type(*streams.video->input_media_type, output_video_format.value(), logger);
 
 	std::optional<wil::com_ptr<IMFMediaType>> output_audio_media_type;
 	if (streams.audio.has_value())
-		output_audio_media_type = make_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf);
+		output_audio_media_type = make_audio_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf);
 
 	winrt::com_ptr<sink_writer_callback> callback{ winrt::make_self<sink_writer_callback>(logger) };
 	wil::com_ptr<IMFSinkWriter> sink_writer{
@@ -435,50 +436,50 @@ bool output_session::write_video(const output_request& request, std::int32_t fra
 }
 
 /**
- * \brief Fetches and writes one second of audio from sample \p n.
+ * \brief Fetches and writes one second of audio from sample \p sample_index.
  * \return False when the host reports an abort, or when no
  *         samples remain.
  */
 bool output_session::write_audio(
-	const output_request& request, std::int32_t n, bool report_progress, LOG_HANDLE& logger
+	const output_request& request, std::int32_t sample_index, bool report_progress, LOG_HANDLE& logger
 ) {
-	const stream& stream{ *streams.audio };
+	const media_stream& audio_stream{ *streams.audio };
 	if (request.is_aborted()) return false;
 
-	if (report_progress) request.report_audio_progress(n);
+	if (report_progress) request.report_audio_progress(sample_index);
 
-	const byte_span audio_data{ request.audio_samples(n) };
+	const byte_span audio_data{ request.audio_samples(sample_index) };
 	if (audio_data.empty()) {
 		// Empty is expected only at the end; anywhere else it leaves a
 		// silent gap in the stream, which SendStreamTick exists for.
 		logger.warn(&logger, std::format(
-			L"Audio gap: no samples at {} of {}.", n, request.audio_sample_count
+			L"Audio gap: no samples at {} of {}.", sample_index, request.audio_sample_count
 		).data());
 		return true;
 	}
 
 	const std::size_t actual_samples{ audio_data.size() / get_pcm_block_alignment(request.audio_channels) };
 	const std::int32_t expected_samples{ std::min<std::int32_t>(
-		gsl::narrow<std::int32_t>(request.audio_rate), request.audio_sample_count - n
+		gsl::narrow<std::int32_t>(request.audio_rate), request.audio_sample_count - sample_index
 	) };
 	if (actual_samples < gsl::narrow<std::size_t>(expected_samples)) {
 		logger.warn(&logger, std::format(
 			L"Audio gap: {} of {} samples at {} of {}.",
-			actual_samples, expected_samples, n, request.audio_sample_count
+			actual_samples, expected_samples, sample_index, request.audio_sample_count
 		).data());
 	}
 
 	const mf_time sample_duration{ 10'000'000LL * gsl::narrow<std::int64_t>(actual_samples) / request.audio_rate };
-	const mf_time sample_time{ 10'000'000LL * n / request.audio_rate };
+	const mf_time sample_time{ 10'000'000LL * sample_index / request.audio_rate };
 
 	const std::uint32_t buffer_size{ gsl::narrow<std::uint32_t>(
 		request.audio_rate * get_pcm_block_alignment(request.audio_channels)
 	) };
 	const wil::com_ptr<IMFSample> sample{ audio_ring.acquire(
-		*sink_writer, stream.index, request, audio_submitted,
+		*sink_writer, audio_stream.index, request, audio_submitted,
 		[&] {
 			return make_media_buffer(
-				*stream.input_media_type, mf_time{ 10'000'000 }, buffer_size
+				*audio_stream.input_media_type, mf_time{ 10'000'000 }, buffer_size
 			);
 		}
 	) };
@@ -490,7 +491,7 @@ bool output_session::write_audio(
 
 	THROW_IF_FAILED(sample->SetSampleTime(sample_time.count()));
 	THROW_IF_FAILED(sample->SetSampleDuration(sample_duration.count()));
-	THROW_IF_FAILED(sink_writer->WriteSample(stream.index, sample.get()));
+	THROW_IF_FAILED(sink_writer->WriteSample(audio_stream.index, sample.get()));
 	++audio_submitted;
 	return true;
 }
@@ -558,7 +559,7 @@ void log_configuration(const configure::output_configuration& configuration, LOG
  * \brief Implementation of mfop::output_file; see the :core interface.
  */
 bool output_file(
-	const OUTPUT_INFO& info,
+	const OUTPUT_INFO& output_info,
 	const configure::output_configuration& configuration,
 	LOG_HANDLE& logger
 ) noexcept {
@@ -566,7 +567,7 @@ bool output_file(
 	// point, and an escaping exception terminates AviUtl2 instead of
 	// reporting a failed output.
 	try {
-		const output_request request{ info };
+		const output_request request{ output_info };
 
 		auto com_cleanup{ wil::CoInitializeEx() };
 		auto mf_cleanup{ MFStartup() };

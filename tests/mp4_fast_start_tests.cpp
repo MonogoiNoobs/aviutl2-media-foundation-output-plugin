@@ -25,7 +25,7 @@ void append_be(std::vector<unsigned char>& out, UInt value) {
 }
 
 void append_type(std::vector<unsigned char>& out, std::array<char, 4> type) {
-	for (const char c : type) out.push_back(static_cast<unsigned char>(c));
+	for (const char character : type) out.push_back(static_cast<unsigned char>(character));
 }
 
 /**
@@ -115,8 +115,8 @@ struct temp_file {
 	}
 
 	~temp_file() {
-		std::error_code ec;
-		fs::remove(path, ec);
+		std::error_code error;
+		fs::remove(path, error);
 	}
 
 	temp_file(const temp_file&) = delete;
@@ -131,8 +131,8 @@ std::vector<unsigned char> read_all(const fs::path& path) {
 template<std::unsigned_integral UInt>
 UInt read_be_at(const std::vector<unsigned char>& data, std::size_t offset) {
 	UInt value{};
-	for (const std::size_t i : std::views::iota(0uz, sizeof(UInt))) {
-		value = static_cast<UInt>((value << 8) | data.at(offset + i));
+	for (const std::size_t byte_index : std::views::iota(0uz, sizeof(UInt))) {
+		value = static_cast<UInt>((value << 8) | data.at(offset + byte_index));
 	}
 	return value;
 }

@@ -49,9 +49,9 @@ mfop::configure::output_configuration& ensure_config() noexcept {
  */
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-bool output(OUTPUT_INFO* oip) noexcept {
-	if (oip == nullptr or not config.has_value() or aviutl_logger == nullptr) return false;
-	return mfop::output_file(*oip, *config, *aviutl_logger);
+bool output(OUTPUT_INFO* output_info) noexcept {
+	if (output_info == nullptr or not config.has_value() or aviutl_logger == nullptr) return false;
+	return mfop::output_file(*output_info, *config, *aviutl_logger);
 }
 
 /**

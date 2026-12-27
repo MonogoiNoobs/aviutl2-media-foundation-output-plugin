@@ -24,21 +24,21 @@ namespace mfop {
 
 export {
 	/**
-	 * \brief Writes the whole output file described by \p oip.
+	 * \brief Writes the whole output file described by \p output_info.
 	 *
 	 * Interprets the request once, encodes through a Media Foundation
 	 * sink writer with samples interleaved by timestamp, finalizes, and
 	 * relocates the moov box for MP4 output. Nothing throws out of this
 	 * function: failures are logged and reported as false.
 	 *
-	 * \param oip Host-provided output description and callbacks; only
+	 * \param output_info Host-provided output description and callbacks; only
 	 *            borrowed for the duration of the call.
 	 * \param configuration Encoder settings chosen in the dialog.
 	 * \param logger Host logger for progress and error messages.
 	 * \return True when the file was written and finalized.
 	 */
 	bool output_file(
-		const OUTPUT_INFO& oip,
+		const OUTPUT_INFO& output_info,
 		const configure::output_configuration& configuration,
 		LOG_HANDLE& logger
 	) noexcept;

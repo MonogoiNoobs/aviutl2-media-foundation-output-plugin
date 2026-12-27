@@ -145,9 +145,9 @@ namespace {
  * and DWLP_USER, which transport it as an integer. These two
  * helpers are the only places that reinterpret the pointer.
  */
-LPARAM to_dialog_param(output_configuration& edited) noexcept {
+LPARAM to_dialog_param(output_configuration& edited_configuration_copy) noexcept {
 	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
-	return reinterpret_cast<LPARAM>(&edited);
+	return reinterpret_cast<LPARAM>(&edited_configuration_copy);
 }
 
 output_configuration& edited_configuration(LPARAM param) noexcept {
@@ -165,7 +165,7 @@ output_configuration& edited_configuration(gsl::strict_not_null<HWND> dialog) no
  */
 BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexcept {
 	SetWindowLongPtr(dialog, DWLP_USER, param);
-	const output_configuration& edited{ edited_configuration(param) };
+	const output_configuration& edited_configuration_copy{ edited_configuration(param) };
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("H.264"));
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("HEVC"));
 
@@ -174,12 +174,12 @@ BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexc
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("160"));
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("192"));
 
-	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), edited.is_hevc_preferable);
+	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), edited_configuration_copy.is_hevc_preferable);
 
-	SetDlgItemInt(dialog, IDC_EDIT1, edited.video_quality, FALSE);
-	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), edited.audio_bit_rate);
+	SetDlgItemInt(dialog, IDC_EDIT1, edited_configuration_copy.video_quality, FALSE);
+	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), edited_configuration_copy.audio_bit_rate);
 
-	Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), edited.is_accelerated);
+	Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), edited_configuration_copy.is_accelerated);
 
 	return FALSE;
 }
@@ -192,7 +192,7 @@ BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexc
  * controls only.
  */
 void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept {
-	output_configuration& edited{ edited_configuration(dialog) };
+	output_configuration& edited_configuration_copy{ edited_configuration(dialog) };
 	switch (id) {
 	case IDNO:
 		if (MessageBox(dialog, TEXT("全ての設定を初期化しますか？"), TEXT("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
@@ -203,15 +203,15 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 		}
 		break;
 	case IDOK:
-		edited.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2)) == 1;
-		edited.video_quality = std::clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, FALSE), 1u, 100u);
+		edited_configuration_copy.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2)) == 1;
+		edited_configuration_copy.video_quality = std::clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, FALSE), 1u, 100u);
 
-		edited.audio_bit_rate = std::clamp(
+		edited_configuration_copy.audio_bit_rate = std::clamp(
 			ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1)),
 			std::to_underlying(audio_bit_rates::kbps_96),
 			std::to_underlying(audio_bit_rates::kbps_192)
 		);
-		edited.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1)) == BST_CHECKED;
+		edited_configuration_copy.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1)) == BST_CHECKED;
 		[[fallthrough]];
 	case IDCANCEL:
 		EndDialog(dialog, id);
@@ -257,8 +257,8 @@ void open_dialog(
 	gsl::strict_not_null<HWND> window,
 	gsl::strict_not_null<HINSTANCE> instance
 ) {
-	output_configuration edited{ config };
-	const LPARAM edited_param{ to_dialog_param(edited) };
+	output_configuration edited_configuration_copy{ config };
+	const LPARAM edited_param{ to_dialog_param(edited_configuration_copy) };
 	if (DialogBoxParam(
 		instance,
 		MAKEINTRESOURCE(IDD_DIALOG1),
@@ -266,6 +266,6 @@ void open_dialog(
 		config_dialog_proc,
 		edited_param
 	) == IDOK)
-		config = edited;
+		config = edited_configuration_copy;
 }
 }

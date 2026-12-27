@@ -45,9 +45,9 @@ struct mp4_box {
  * \brief Reads a big-endian unsigned integer.
  */
 template<std::unsigned_integral UInt>
-constexpr UInt read_be(gsl::span<const unsigned char, sizeof(UInt)> p) {
+constexpr UInt read_be(gsl::span<const unsigned char, sizeof(UInt)> bytes_span) {
 	std::array<unsigned char, sizeof(UInt)> bytes{};
-	std::ranges::copy(p, bytes.begin());
+	std::ranges::copy(bytes_span, bytes.begin());
 	const UInt value{ std::bit_cast<UInt>(bytes) };
 	if constexpr (std::endian::native == std::endian::big) {
 		return value;
@@ -60,10 +60,10 @@ constexpr UInt read_be(gsl::span<const unsigned char, sizeof(UInt)> p) {
  * \brief Writes a big-endian unsigned integer.
  */
 template<std::unsigned_integral UInt>
-constexpr void write_be(gsl::span<unsigned char, sizeof(UInt)> p, UInt value) {
+constexpr void write_be(gsl::span<unsigned char, sizeof(UInt)> bytes_span, UInt value) {
 	const UInt swapped{ std::endian::native == std::endian::big ? value : std::byteswap(value) };
 	const std::array<unsigned char, sizeof(UInt)> bytes{ std::bit_cast<std::array<unsigned char, sizeof(UInt)>>(swapped) };
-	std::ranges::copy(bytes, p.begin());
+	std::ranges::copy(bytes, bytes_span.begin());
 }
 
 /**
@@ -145,8 +145,8 @@ bool adjust_chunk_offsets(gsl::span<unsigned char> box, std::uint64_t delta) {
 			if (payload.size() < 8) return false;
 			const std::uint32_t entry_count{ read_be<std::uint32_t>(payload.subspan(4).first<sizeof(std::uint32_t)>()) };
 			if (payload.size() < 8 + entry_count * entry_size) return false;
-			for (const std::uint32_t i : std::views::iota(0u, entry_count)) {
-				const gsl::span<unsigned char> entry{ payload.subspan(8 + i * entry_size, entry_size) };
+			for (const std::uint32_t entry_index : std::views::iota(0u, entry_count)) {
+				const gsl::span<unsigned char> entry{ payload.subspan(8 + entry_index * entry_size, entry_size) };
 				if (entry_size == sizeof(std::uint32_t)) {
 					const std::uint64_t value{ static_cast<std::uint64_t>(read_be<std::uint32_t>(entry.first<sizeof(std::uint32_t)>())) + delta };
 					if (value > std::numeric_limits<std::uint32_t>::max()) return false;
@@ -238,15 +238,15 @@ bool relocate_moov_before_mdat(const std::filesystem::path& path) {
 	std::filesystem::path backup_path{ path };
 	backup_path += L".faststart.bak";
 	std::filesystem::remove(backup_path);
-	std::error_code ec;
-	std::filesystem::rename(path, backup_path, ec);
-	if (ec) {
+	std::error_code error;
+	std::filesystem::rename(path, backup_path, error);
+	if (error) {
 		std::filesystem::remove(temp_path);
 		return false;
 	}
-	std::filesystem::rename(temp_path, path, ec);
-	if (ec) {
-		std::filesystem::rename(backup_path, path, ec);
+	std::filesystem::rename(temp_path, path, error);
+	if (error) {
+		std::filesystem::rename(backup_path, path, error);
 		std::filesystem::remove(temp_path);
 		return false;
 	}

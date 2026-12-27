@@ -61,8 +61,8 @@ constexpr winrt::guid get_suitable_input_video_format(bool is_accelerated) {
 /**
  * \brief Reads the frame size from a video media type.
  */
-resolution get_resolution(IMFMediaType& media_type) {
-	resolution result{};
+video_resolution get_resolution(IMFMediaType& media_type) {
+	video_resolution result{};
 	THROW_IF_FAILED(MFGetAttributeSize(&media_type, MF_MT_FRAME_SIZE, &result.width, &result.height));
 	return result;
 }
@@ -92,7 +92,7 @@ mf_time get_average_time_per_frame(IMFMediaType& media_type) {
  * \brief Creates the D3D11 device used by hardware transforms.
  */
 wil::com_ptr<ID3D11Device> make_d3d11_device() {
-	wil::com_ptr<ID3D11Device> temp{};
+	wil::com_ptr<ID3D11Device> device{};
 
 	static constexpr std::array d3d_feature_levels{
 		D3D_FEATURE_LEVEL_11_1,
@@ -112,12 +112,12 @@ wil::com_ptr<ID3D11Device> make_d3d11_device() {
 		d3d_feature_levels.data(),
 		gsl::narrow<std::uint32_t>(d3d_feature_levels.size()),
 		D3D11_SDK_VERSION,
-		std::out_ptr(temp),
+		std::out_ptr(device),
 		nullptr,
 		nullptr
 	));
 
-	return temp;
+	return device;
 }
 
 /**
@@ -186,7 +186,7 @@ void set_color_space_media_types(IMFMediaType& media_type, std::size_t height, L
 /**
  * \brief Builds the uncompressed video input media type.
  */
-wil::com_ptr<IMFMediaType> make_input_media_type(resolution size, frame_rate fps, bool is_accelerated) {
+wil::com_ptr<IMFMediaType> make_video_input_media_type(video_resolution size, frame_rate fps, bool is_accelerated) {
 	wil::com_ptr<IMFMediaType> input_video_media_type{ make_media_type() };
 
 	const auto [width, height] { size };
@@ -209,7 +209,7 @@ wil::com_ptr<IMFMediaType> make_input_media_type(resolution size, frame_rate fps
  * ASF output additionally needs the block alignment and average
  * byte rate spelled out.
  */
-wil::com_ptr<IMFMediaType> make_input_media_type(std::uint32_t channel_count, std::uint32_t sampling_rate, bool is_asf) {
+wil::com_ptr<IMFMediaType> make_audio_input_media_type(std::uint32_t channel_count, std::uint32_t sampling_rate, bool is_asf) {
 	wil::com_ptr<IMFMediaType> input_audio_media_type{ make_media_type() };
 
 	THROW_IF_FAILED(input_audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
@@ -232,22 +232,22 @@ wil::com_ptr<IMFMediaType> make_input_media_type(std::uint32_t channel_count, st
 /**
  * \brief Builds the input media types for the media actually present.
  */
-stream_set make_input_media_types(
+media_stream_set make_input_media_types(
 	std::optional<video_input> video,
 	std::optional<audio_input> audio,
 	bool is_accelerated,
 	bool is_asf
 ) {
-	stream_set result;
+	media_stream_set result;
 	if (video.has_value()) {
-		result.video = stream{ .input_media_type = make_input_media_type(
+		result.video = media_stream{ .input_media_type = make_video_input_media_type(
 			video->size,
 			video->fps,
 			is_accelerated
 		) };
 	}
 	if (audio.has_value()) {
-		result.audio = stream{ .input_media_type = make_input_media_type(
+		result.audio = media_stream{ .input_media_type = make_audio_input_media_type(
 			audio->channel_count,
 			audio->sampling_rate,
 			is_asf
@@ -263,23 +263,23 @@ stream_set make_input_media_types(
 wil::com_ptr<IMFAttributes> make_sink_writer_attributes(
 	bool is_accelerated, IMFSinkWriterCallback& callback, LOG_HANDLE& logger
 ) {
-	wil::com_ptr<IMFAttributes> temp{};
-	THROW_IF_FAILED(MFCreateAttributes(std::out_ptr(temp), 4));
+	wil::com_ptr<IMFAttributes> attributes{};
+	THROW_IF_FAILED(MFCreateAttributes(std::out_ptr(attributes), 4));
 
 	// The callback makes Finalize asynchronous and reports stream
 	// errors; throttling is off because the video ring already gates
 	// reuse on the processed count.
-	THROW_IF_FAILED(temp->SetUnknown(MF_SINK_WRITER_ASYNC_CALLBACK, &callback));
-	THROW_IF_FAILED(temp->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, true));
+	THROW_IF_FAILED(attributes->SetUnknown(MF_SINK_WRITER_ASYNC_CALLBACK, &callback));
+	THROW_IF_FAILED(attributes->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, true));
 
 	if (is_accelerated) {
 		wil::com_ptr<ID3D11Device> d3d_device{ make_d3d11_device() };
 		wil::com_ptr<IMFDXGIDeviceManager> d3d_manager{ make_d3d_manager(*d3d_device, logger) };
-		THROW_IF_FAILED(temp->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true));
-		THROW_IF_FAILED(temp->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
+		THROW_IF_FAILED(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, true));
+		THROW_IF_FAILED(attributes->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, d3d_manager.get()));
 	}
 
-	return temp;
+	return attributes;
 }
 
 /**
@@ -314,24 +314,24 @@ wil::com_ptr<IMFSinkWriter> make_sink_writer(
  * H.264 is pinned to the High profile; the HEVC level is chosen
  * from the picture size and pixel rate.
  */
-wil::com_ptr<IMFMediaType> make_output_media_type(IMFMediaType& input_media_type, const winrt::guid& output_video_format, LOG_HANDLE& logger) {
+wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType& input_media_type, const winrt::guid& output_video_format, LOG_HANDLE& logger) {
 	const auto [width, height] { get_resolution(input_media_type) };
 	const auto [rate, scale] { get_fps(input_media_type) };
 
-	const wil::com_ptr<IMFMediaType> temp{ make_media_type() };
-	THROW_IF_FAILED(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
-	THROW_IF_FAILED(temp->SetGUID(MF_MT_SUBTYPE, output_video_format));
-	THROW_IF_FAILED(MFSetAttributeSize(temp.get(), MF_MT_FRAME_SIZE, width, height));
-	THROW_IF_FAILED(MFSetAttributeRatio(temp.get(), MF_MT_FRAME_RATE, rate, scale));
-	THROW_IF_FAILED(temp->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
-	set_color_space_media_types(*temp, height, &logger);
+	const wil::com_ptr<IMFMediaType> video_media_type{ make_media_type() };
+	THROW_IF_FAILED(video_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video));
+	THROW_IF_FAILED(video_media_type->SetGUID(MF_MT_SUBTYPE, output_video_format));
+	THROW_IF_FAILED(MFSetAttributeSize(video_media_type.get(), MF_MT_FRAME_SIZE, width, height));
+	THROW_IF_FAILED(MFSetAttributeRatio(video_media_type.get(), MF_MT_FRAME_RATE, rate, scale));
+	THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
+	set_color_space_media_types(*video_media_type, height, &logger);
 
 	switch (get_fourcc(output_video_format)) {
 	[[likely]] case FCC('H264'):
-		THROW_IF_FAILED(temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High));
+		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High));
 		break;
 	case FCC('HEVC'): {
-		THROW_IF_FAILED(temp->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8));
+		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH265VProfile_Main_420_8));
 		const std::uint64_t picture_size{ static_cast<std::uint64_t>(width) * height };
 		const long double pixel_rate{ static_cast<long double>(picture_size) * rate / scale };
 		const eAVEncH265VLevel level{
@@ -339,16 +339,16 @@ wil::com_ptr<IMFMediaType> make_output_media_type(IMFMediaType& input_media_type
 			picture_size > 8'912'896 or pixel_rate > 267'386'880.0L ? eAVEncH265VLevel6_1 :
 			eAVEncH265VLevel5_1
 		};
-		THROW_IF_FAILED(temp->SetUINT32(MF_MT_MPEG2_LEVEL, level));
+		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_MPEG2_LEVEL, level));
 	}
 		[[fallthrough]];
 	default:
 		// This key is always ignored, but necessary.
-		THROW_IF_FAILED(temp->SetUINT32(MF_MT_AVG_BITRATE, 12000000));
+		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_AVG_BITRATE, 12000000));
 		break;
 	}
 
-	return temp;
+	return video_media_type;
 }
 
 /**
@@ -369,21 +369,21 @@ std::uint32_t configure_output(
  * \brief Builds the encoded audio output media type: WMA for ASF,
  * AAC otherwise. \p output_bit_rate indexes the kbps choices.
  */
-wil::com_ptr<IMFMediaType> make_output_media_type(
+wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 	IMFMediaType& input_media_type,
 	std::int32_t output_bit_rate,
 	bool is_asf
 ) {
-	const wil::com_ptr<IMFMediaType> temp{ make_media_type() };
+	const wil::com_ptr<IMFMediaType> audio_media_type{ make_media_type() };
 
-	THROW_IF_FAILED(temp->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
-	THROW_IF_FAILED(temp->SetGUID(MF_MT_SUBTYPE, is_asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
-	THROW_IF_FAILED(temp->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2)));
-	THROW_IF_FAILED(temp->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (3 + output_bit_rate) * 4000));
-	THROW_IF_FAILED(temp->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)));
-	THROW_IF_FAILED(temp->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
+	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
+	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_SUBTYPE, is_asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
+	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2)));
+	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (3 + output_bit_rate) * 4000));
+	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)));
+	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
 
-	return temp;
+	return audio_media_type;
 }
 
 /**
@@ -486,7 +486,7 @@ void configure_streams(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t quality,
 	std::int32_t output_bit_rate,
-	stream_set& streams,
+	media_stream_set& streams,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,
 	const std::optional<winrt::guid>& output_video_format,
@@ -510,15 +510,15 @@ wil::com_ptr<IMFMediaBuffer> make_media_buffer(
 	std::uint32_t minimal_length,
 	std::uint32_t minimal_alignment
 ) {
-	wil::com_ptr<IMFMediaBuffer> temp{};
+	wil::com_ptr<IMFMediaBuffer> buffer{};
 	THROW_IF_FAILED(MFCreateMediaBufferFromMediaType(
 		&input_media_type,
 		duration.count(),
 		minimal_length,
 		minimal_alignment,
-		std::out_ptr(temp)
+		std::out_ptr(buffer)
 	));
-	return temp;
+	return buffer;
 }
 
 }

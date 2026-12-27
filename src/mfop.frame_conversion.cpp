@@ -61,25 +61,25 @@ __declspec(noalias) void deinterleave_row(
 		-1, -1, -1, -1, -1, -1, -1, -1
 	) };
 
-	std::size_t x{};
-	for (; x + 16 <= width; x += 16) {
+	std::size_t column{};
+	for (; column + 16 <= width; column += 16) {
 		[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
 		[[gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
-		const __m128i first{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x)) };
+		const __m128i first{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * column)) };
 		[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
 		[[gsl::suppress("type.1", justification: "SIMD load reinterprets row bytes as a vector")]]
-		const __m128i second{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * x + 16)) };
+		const __m128i second{ _mm_loadu_si128(reinterpret_cast<const __m128i*>(src_row.get() + 2 * column + 16)) };
 		const __m128i packed{ _mm_unpacklo_epi64(
 			_mm_shuffle_epi8(first, mask),
 			_mm_shuffle_epi8(second, mask)
 		) };
 		[[gsl::suppress("bounds.1", justification: "SIMD deinterleave walks the row in 16-pixel steps bounded by the width")]]
 		[[gsl::suppress("type.1", justification: "SIMD store reinterprets the destination row as a vector")]]
-		_mm_storeu_si128(reinterpret_cast<__m128i*>(dest_row.get() + x), packed);
+		_mm_storeu_si128(reinterpret_cast<__m128i*>(dest_row.get() + column), packed);
 	}
-	for (; x < width; ++x)
+	for (; column < width; ++column)
 		[[gsl::suppress("bounds.1", justification: "Scalar tail of the deinterleave, bounded by the width")]]
-	dest_row.get()[x] = src_row.get()[2 * x + offset];
+	dest_row.get()[column] = src_row.get()[2 * column + offset];
 }
 
 /**
@@ -104,9 +104,9 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 	THROW_IF_FAILED(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
 	auto defer{ wil::scope_exit([&] { THROW_IF_FAILED(video_2d_buffer->Unlock2D()); }) };
 
-	const std::size_t w{ size.width };
-	const std::size_t h{ size.height };
-	if (w == 0 or h == 0 or pixels.size() != 2uz * w * h or (is_nv12 and (w % 2 != 0 or h % 2 != 0)))
+	const std::size_t width{ size.width };
+	const std::size_t height{ size.height };
+	if (width == 0 or height == 0 or pixels.size() != 2uz * width * height or (is_nv12 and (width % 2 != 0 or height % 2 != 0)))
 		throw std::invalid_argument{ "Frame size does not match the format" };
 
 	[[gsl::suppress("type.1", justification: "Buffer extent is checked by address arithmetic on the locked 2D buffer")]]
@@ -146,10 +146,10 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 		const std::mdspan<const unsigned char, std::dextents<std::size_t, 2>> src_view{
 			src.data(), rows, row_bytes
 		};
-		for (const std::size_t y : std::views::iota(0uz, rows))
+		for (const std::size_t row : std::views::iota(0uz, rows))
 			std::ranges::copy(
-				gsl::span{ &src_view[y, 0], row_bytes },
-				&dest[y, 0]
+				gsl::span{ &src_view[row, 0], row_bytes },
+				&dest[row, 0]
 			);
 	} };
 
@@ -157,31 +157,31 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 		// Convert YUY2 straight into the locked NV12 planes instead of
 		// building an intermediate frame and copying it over.
 		const std::mdspan<const unsigned char, std::dextents<std::size_t, 2>> src{
-			pixels.data(), h, 2 * w
+			pixels.data(), height, 2 * width
 		};
 
 		// Y plane: every other byte of the YUY2 frame.
-		const plane_view y_plane{ checked_plane(w, h, 0) };
-		for (const std::size_t y : std::views::iota(0uz, h))
+		const plane_view y_plane{ checked_plane(width, height, 0) };
+		for (const std::size_t row : std::views::iota(0uz, height))
 			deinterleave_row(
-				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[y, 0]),
-				gsl::make_strict_not_null<unsigned char* __restrict>(&y_plane[y, 0]),
-				w,
+				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[row, 0]),
+				gsl::make_strict_not_null<unsigned char* __restrict>(&y_plane[row, 0]),
+				width,
 				0
 			);
 
 		// UV plane: the remaining bytes of the even rows, interleaved
 		// U/V, which is exactly the odd bytes in order.
-		const plane_view uv_plane{ checked_plane(w, h / 2, h) };
-		for (const std::size_t y : std::views::iota(0uz, h / 2))
+		const plane_view uv_plane{ checked_plane(width, height / 2, height) };
+		for (const std::size_t row : std::views::iota(0uz, height / 2))
 			deinterleave_row(
-				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[2 * y, 0]),
-				gsl::make_strict_not_null<unsigned char* __restrict>(&uv_plane[y, 0]),
-				w,
+				gsl::make_strict_not_null<const unsigned char* __restrict>(&src[2 * row, 0]),
+				gsl::make_strict_not_null<unsigned char* __restrict>(&uv_plane[row, 0]),
+				width,
 				1
 			);
 	} else {
-		copy_plane(pixels, 2 * w, h, 0);
+		copy_plane(pixels, 2 * width, height, 0);
 	}
 
 	// MSDN's a bald-faced liar and seriously values redundancy.
