@@ -38,10 +38,6 @@
     <IncludePath>$(VCToolsInstallDir)..\..\..\Auxiliary\VS\UnitTest\include;$(IncludePath)</IncludePath>
     <LibraryPath>$(VCToolsInstallDir)..\..\..\Auxiliary\VS\UnitTest\lib;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
-  <PropertyGroup Label="Vcpkg">
-    <VcpkgEnableManifest>true</VcpkgEnableManifest>
-    <VcpkgManifestRoot>$(ProjectDir)..\</VcpkgManifestRoot>
-  </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
@@ -57,16 +53,15 @@
       <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
       <MultiProcessorCompilation>true</MultiProcessorCompilation>
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
-      <GuardEHContMetadata Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</GuardEHContMetadata>
-      <GuardEHContMetadata Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</GuardEHContMetadata>
+      <GuardEHContMetadata>true</GuardEHContMetadata>
+      <AdditionalIncludeDirectories>$(SolutionDir)third_party\gsl\include;$(SolutionDir)third_party\wil\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <ControlFlowGuard>Guard</ControlFlowGuard>
       <AdditionalOptions>%(AdditionalOptions)</AdditionalOptions>
-      <CETCompat Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</CETCompat>
-      <CETCompat Condition="'$(Configuration)|$(Platform)'=='Release|x64'">true</CETCompat>
+      <CETCompat>true</CETCompat>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>

@@ -12,9 +12,9 @@ module;
 #define NOMINMAX
 #include <Windows.h>
 
-#include <gsl/pointers>
+#include <gsl/gsl>
 
-#include "aviutl2_sdk/plugin2.h"
+#include <aviutl2_sdk/plugin2.h>
 
 export module mfop:configure;
 

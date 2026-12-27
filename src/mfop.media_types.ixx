@@ -13,7 +13,7 @@ module;
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
-#include "aviutl2_sdk/logger2.h"
+#include <aviutl2_sdk/logger2.h>
 
 #include <CppCoreCheck/Warnings.h>
 

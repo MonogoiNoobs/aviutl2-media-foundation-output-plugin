@@ -12,7 +12,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 
-#include <gsl/pointers>
+#include <gsl/gsl>
 
 #include <CppCoreCheck/Warnings.h>
 

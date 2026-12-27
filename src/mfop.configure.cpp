@@ -14,11 +14,9 @@ module;
 #include <windowsx.h>
 #include "resource.h"
 
-#include <gsl/pointers>
-#include <gsl/util>
-#include <gsl/zstring>
+#include <gsl/gsl>
 
-#include "aviutl2_sdk/plugin2.h"
+#include <aviutl2_sdk/plugin2.h>
 
 #define HANDLE_DIALOG_MSG(hwnd, message, fn) \
 	case (message): return SetDlgMsgResult((hwnd), (message), HANDLE_##message(gsl::strict_not_null{ hwnd }, (wParam), (lParam), (fn)))

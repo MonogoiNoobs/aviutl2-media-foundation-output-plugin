@@ -13,9 +13,7 @@ module;
 #define NOMINMAX
 #include <mfobjects.h>
 
-#include <gsl/narrow>
-#include <gsl/pointers>
-#include <gsl/span>
+#include <gsl/gsl>
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)

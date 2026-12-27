@@ -10,8 +10,7 @@ module;
 
 #include <mfobjects.h>
 
-#include <gsl/pointers>
-#include <gsl/span>
+#include <gsl/gsl>
 
 export module mfop.frame_conversion;
 

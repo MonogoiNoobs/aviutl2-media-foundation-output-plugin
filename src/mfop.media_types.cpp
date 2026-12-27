@@ -18,11 +18,9 @@ module;
 #include <mfreadwrite.h>
 #include <wmcodecdsp.h>
 
-#include <gsl/narrow>
-#include <gsl/pointers>
-#include <gsl/span>
+#include <gsl/gsl>
 
-#include "aviutl2_sdk/logger2.h"
+#include <aviutl2_sdk/logger2.h>
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)

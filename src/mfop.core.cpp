@@ -16,10 +16,10 @@ module;
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
-#include <gsl/narrow>
+#include <gsl/gsl>
 
-#include "aviutl2_sdk/logger2.h"
-#include "aviutl2_sdk/output2.h"
+#include <aviutl2_sdk/logger2.h>
+#include <aviutl2_sdk/output2.h>
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)

@@ -12,8 +12,8 @@
 #define NOMINMAX
 #include <Windows.h>
 
-#include "aviutl2_sdk/logger2.h"
-#include "aviutl2_sdk/output2.h"
+#include <aviutl2_sdk/logger2.h>
+#include <aviutl2_sdk/output2.h>
 
 #pragma warning(push)
 #pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
@@ -21,7 +21,7 @@
 #include <wil/result_macros.h>
 #pragma warning(pop)
 
-#include <gsl/pointers>
+#include <gsl/gsl>
 
 import std;
 import mfop;

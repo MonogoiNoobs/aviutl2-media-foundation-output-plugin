@@ -8,8 +8,7 @@
 
 module;
 
-#include <gsl/narrow>
-#include <gsl/span>
+#include <gsl/gsl>
 
 #include <ranges>
 
