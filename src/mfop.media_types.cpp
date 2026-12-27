@@ -8,8 +8,6 @@
 
 module;
 
-#include <CppCoreCheck/Warnings.h>
-
 #define NOMINMAX
 #include <codecapi.h>
 #include <d3d11.h>
@@ -22,13 +20,9 @@ module;
 
 #include <aviutl2_sdk/logger2.h>
 
-#pragma warning(push)
-#pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
-#pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <wil/stl.h>
-#pragma warning(pop)
 
 #define WINRT_LEAN_AND_MEAN
 #include <winrt/base.h>

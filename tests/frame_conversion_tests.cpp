@@ -14,14 +14,8 @@
 
 #include <gsl/gsl>
 
-#include <CppCoreCheck/Warnings.h>
-
-#pragma warning(push)
-#pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
-#pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/com.h>
 #include <wil/resource.h>
-#pragma warning(pop)
 
 #include <ranges>
 

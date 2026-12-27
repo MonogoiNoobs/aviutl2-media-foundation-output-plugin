@@ -6,8 +6,6 @@
  * \brief Plugin entry points bridging AviUtl2 and the mfop module.
  */
 
-#include <CppCoreCheck/Warnings.h>
-
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <Windows.h>
@@ -15,11 +13,7 @@
 #include <aviutl2_sdk/logger2.h>
 #include <aviutl2_sdk/output2.h>
 
-#pragma warning(push)
-#pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
-#pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/result_macros.h>
-#pragma warning(pop)
 
 #include <gsl/gsl>
 

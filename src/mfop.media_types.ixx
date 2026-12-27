@@ -15,14 +15,8 @@ module;
 
 #include <aviutl2_sdk/logger2.h>
 
-#include <CppCoreCheck/Warnings.h>
-
-#pragma warning(push)
-#pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
-#pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/com.h>
 #include <wil/stl.h>
-#pragma warning(pop)
 
 #define WINRT_LEAN_AND_MEAN
 #include <winrt/base.h>

@@ -8,26 +8,21 @@
 
 module;
 
-#include <CppCoreCheck/Warnings.h>
-
 #define NOMINMAX
 #include <Windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
+#include <gsl/dyn_array>
 #include <gsl/gsl>
 
 #include <aviutl2_sdk/logger2.h>
 #include <aviutl2_sdk/output2.h>
 
-#pragma warning(push)
-#pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
-#pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
-#pragma warning(pop)
 
 #define WINRT_LEAN_AND_MEAN
 #include <winrt/base.h>
@@ -49,7 +44,6 @@ import mfop.mp4_fast_start;
 import std;
 
 using namespace std;
-using namespace std::chrono;
 using namespace std::literals;
 
 using mfop::frame_conversion::byte_span;
@@ -206,9 +200,11 @@ struct sink_writer_callback
  * empty audio chunk cannot stall the reuse gate.
  */
 struct sample_ring {
-	size_t ring_size;
-	vector<wil::com_ptr<IMFSample>> samples;
-	vector<int64_t> ordinals;
+	gsl::dyn_array<wil::com_ptr<IMFSample>> samples;
+	gsl::dyn_array<int64_t> ordinals;
+
+	explicit sample_ring(size_t ring_size)
+		: samples(ring_size), ordinals(ring_size, -1) {}
 
 	/**
 	 * \brief Acquires the reusable sample for \p ordinal, creating
@@ -224,18 +220,14 @@ struct sample_ring {
 			const output_request& request, int64_t ordinal,
 			MakeBuffer&& make_buffer
 		) {
-		if (samples.empty()) {
-			samples.resize(ring_size);
-			ordinals.assign(ring_size, -1);
-		}
-		const size_t slot{ gsl::narrow<size_t>(ordinal) % ring_size };
-		if (samples.at(slot)) {
+		const size_t slot{ gsl::narrow<size_t>(ordinal) % samples.size() };
+		if (gsl::at(samples, slot)) {
 			while (true) {
 				MF_SINK_WRITER_STATISTICS stats{
 					.cb = gsl::narrow<DWORD>(sizeof(stats))
 				};
 				THROW_IF_FAILED(sink_writer.GetStatistics(stream_index, &stats));
-				if (cmp_greater(stats.qwNumSamplesProcessed, ordinals.at(slot)))
+				if (cmp_greater(stats.qwNumSamplesProcessed, gsl::at(ordinals, slot)))
 					break;
 				if (request.is_aborted()) return {};
 				this_thread::sleep_for(1ms);
@@ -244,10 +236,10 @@ struct sample_ring {
 			wil::com_ptr<IMFSample> sample{};
 			THROW_IF_FAILED(MFCreateSample(out_ptr(sample)));
 			THROW_IF_FAILED(sample->AddBuffer(make_buffer().get()));
-			samples.at(slot) = move(sample);
+			gsl::at(samples, slot) = move(sample);
 		}
-		ordinals.at(slot) = ordinal;
-		return samples.at(slot);
+		gsl::at(ordinals, slot) = ordinal;
+		return gsl::at(samples, slot);
 	}
 };
 

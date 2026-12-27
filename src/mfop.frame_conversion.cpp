@@ -8,20 +8,14 @@
 
 module;
 
-#include <CppCoreCheck/Warnings.h>
-
 #define NOMINMAX
 #include <mfobjects.h>
 
 #include <gsl/gsl>
 
-#pragma warning(push)
-#pragma warning(disable: ALL_CPPCORECHECK_WARNINGS)
-#pragma warning(disable: 26433 26434 26456 28182)
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
-#pragma warning(pop)
 
 #include <ranges>
 

@@ -37,12 +37,14 @@
   <PropertyGroup>
     <IncludePath>$(VCToolsInstallDir)..\..\..\Auxiliary\VS\UnitTest\include;$(IncludePath)</IncludePath>
     <LibraryPath>$(VCToolsInstallDir)..\..\..\Auxiliary\VS\UnitTest\lib;$(LibraryPath)</LibraryPath>
+    <ExternalIncludePath>$(SolutionDir)third_party\gsl\include;$(SolutionDir)third_party\wil\include;$(ExternalIncludePath)</ExternalIncludePath>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <WarningLevel>Level4</WarningLevel>
-      <TreatAngleBracketsAsExternal>true</TreatAngleBracketsAsExternal>
+      <TreatAngleIncludeAsExternal>true</TreatAngleIncludeAsExternal>
       <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
+      <ExternalTemplatesDiagnostics>false</ExternalTemplatesDiagnostics>
       <SDLCheck>true</SDLCheck>
       <LanguageStandard>stdcpplatest</LanguageStandard>
       <LanguageStandard_C>stdclatest</LanguageStandard_C>
