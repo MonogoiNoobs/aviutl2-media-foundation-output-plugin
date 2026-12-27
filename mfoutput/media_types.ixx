@@ -139,7 +139,7 @@ export {
 
 	/**
 	 * \brief Sink writer writing to a temporary file, with the byte
-	 * stream that owns it; releasing the byte stream deletes the file.
+	 * stream that owns it; the caller removes the file when done.
 	 */
 	struct sink_writer_target {
 		wil::com_ptr<IMFSinkWriter> sink_writer;

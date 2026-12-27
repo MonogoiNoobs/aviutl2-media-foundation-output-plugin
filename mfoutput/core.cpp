@@ -169,6 +169,7 @@ struct sink_writer_callback
 	LOG_HANDLE* logger;
 	wil::unique_event finalized{ wil::EventOptions::ManualReset };
 	std::atomic<HRESULT> finalize_status{ E_FAIL };
+	std::atomic<HRESULT> stream_error{ S_OK };
 
 	explicit sink_writer_callback(LOG_HANDLE& logger): logger{ &logger } {}
 
@@ -183,6 +184,8 @@ struct sink_writer_callback
 	}
 
 	STDMETHODIMP OnStreamError(DWORD stream_index, HRESULT status) noexcept override final {
+		HRESULT expected{ S_OK };
+		stream_error.compare_exchange_strong(expected, status);
 		try {
 			logger->error(logger, std::format(
 				L"Sink writer stream {} failed asynchronously. (0x{:08X})",
@@ -601,8 +604,31 @@ bool output_file(
 		auto com_cleanup{ wil::CoInitializeEx() };
 		auto mf_cleanup{ MFStartup() };
 
+		GUID staging_id{};
+		THROW_IF_FAILED(CoCreateGuid(&staging_id));
+		const std::filesystem::path staging_path{
+			std::filesystem::path{ request.savefile }.replace_extension(
+				std::format(L".{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}.tmp",
+					staging_id.Data1, staging_id.Data2, staging_id.Data3,
+					staging_id.Data4[0], staging_id.Data4[1], staging_id.Data4[2], staging_id.Data4[3],
+					staging_id.Data4[4], staging_id.Data4[5], staging_id.Data4[6], staging_id.Data4[7]))
+		};
+		{
+			std::ofstream staging_probe{ staging_path, std::ios::binary | std::ios::trunc };
+			if (not staging_probe)
+				throw std::runtime_error{ "The output location is not writable." };
+		}
+		auto staging_cleanup{ wil::scope_exit([&] {
+			std::error_code ignored{};
+			std::filesystem::remove(staging_path, ignored);
+		}) };
+
 		output_session session{ make_session(request, configuration, logger) };
 		auto deferred_abort{ wil::scope_exit([&] { session.abort(logger); }) };
+		auto temp_cleanup{ wil::scope_exit([&] {
+			std::error_code ignored{};
+			std::filesystem::remove(session.temp_path, ignored);
+		}) };
 
 		log_configuration(configuration, logger);
 
@@ -658,6 +684,13 @@ bool output_file(
 			logger.error(&logger, std::format(L"Finalize failed. (0x{:08X})", std::bit_cast<std::uint32_t>(finalize_hr)).data());
 			return false;
 		}
+		const HRESULT stream_hr{ session.callback->stream_error.load() };
+		if (FAILED(stream_hr)) {
+			logger.error(&logger, std::format(L"Stream error during output. (0x{:08X})", std::bit_cast<std::uint32_t>(stream_hr)).data());
+			return false;
+		}
+		session.sink_writer.reset();
+		session.byte_stream.reset();
 
 		if (request.is_mp4) {
 			bool relocated{ false };
@@ -677,13 +710,15 @@ bool output_file(
 				logger.warn(&logger, L"Could not move moov before mdat; the file is not fast-start.");
 			}
 		}
-		session.sink_writer.reset();
 		std::filesystem::copy_file(
-			session.temp_path, request.savefile,
+			session.temp_path, staging_path,
 			std::filesystem::copy_options::overwrite_existing
 		);
-		session.byte_stream.reset();
-		std::filesystem::remove(session.temp_path);
+		THROW_IF_WIN32_BOOL_FALSE(MoveFileExW(
+			staging_path.c_str(), request.savefile.c_str(),
+			MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+		));
+		staging_cleanup.release();
 		return true;
 	} catch (const wil::ResultException& failed) {
 		try {

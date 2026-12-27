@@ -102,7 +102,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, bool 
 	DWORD buffer_size{};
 
 	THROW_IF_FAILED(video_2d_buffer->Lock2DSize(MF2DBuffer_LockFlags_Write, &scanline, &stride, &buffer_begin, &buffer_size));
-	auto defer{ wil::scope_exit([&] { THROW_IF_FAILED(video_2d_buffer->Unlock2D()); }) };
+	auto defer{ wil::scope_exit([&] { video_2d_buffer->Unlock2D(); }) };
 
 	const std::size_t width{ size.width };
 	const std::size_t height{ size.height };
