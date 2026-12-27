@@ -27,7 +27,6 @@ import :configure;
 
 import std;
 
-using namespace std;
 
 namespace mfop::configure {
 
@@ -38,16 +37,16 @@ namespace {
  */
 template<typename Key>
 consteval gsl::czstring get_param_key() noexcept {
-	if (same_as<Key, video_quality>)
+	if (std::same_as<Key, video_quality>)
 		return "MFOutput: Video quality";
-	if (same_as<Key, audio_bit_rate>)
+	if (std::same_as<Key, audio_bit_rate>)
 		return "MFOutput: Audio bit rate";
-	if (same_as<Key, is_hevc_preferable>)
+	if (std::same_as<Key, is_hevc_preferable>)
 		return "MFOutput: Is HEVC preferable?";
-	if (same_as<Key, is_accelerated>)
+	if (std::same_as<Key, is_accelerated>)
 		return "MFOutput: Is hardware acceleration used?";
 
-	unreachable();
+	std::unreachable();
 }
 
 /**
@@ -74,32 +73,32 @@ struct setting_descriptor {
  * default. A hand-edited or corrupted project file therefore cannot
  * put the dialog or the encoder into an out-of-range state.
  */
-template<typename Key, auto Member, int32_t Min, int32_t Max>
+template<typename Key, auto Member, std::int32_t Min, std::int32_t Max>
 consteval setting_descriptor make_descriptor() noexcept {
 	return {
 		[](output_configuration& config, const PROJECT_FILE& project_file) noexcept {
 			const LPCSTR raw{ project_file.get_param_string(get_param_key<Key>()) };
-			const string_view v{ raw ? raw : "" };
-			int32_t parsed{};
+			const std::string_view v{ raw ? raw : "" };
+			std::int32_t parsed{};
 			[[gsl::suppress("bounds.1", justification: "from_chars takes a pointer range")]]
-			const from_chars_result result{
-				from_chars(v.data(), v.data() + v.size(), parsed)
+			const std::from_chars_result result{
+				std::from_chars(v.data(), v.data() + v.size(), parsed)
 			};
 			[[gsl::suppress("bounds.1", justification: "from_chars takes a pointer range")]]
 			const bool consumed_all{ result.ptr == v.data() + v.size() };
-			if (not consumed_all or result.ec != errc{}) {
+			if (not consumed_all or result.ec != std::errc{}) {
 				config.*Member = default_configuration.*Member;
 				return;
 			}
-			config.*Member = gsl::narrow_cast<remove_cvref_t<decltype(config.*Member)>>(
-				clamp(parsed, Min, Max)
+			config.*Member = gsl::narrow_cast<std::remove_cvref_t<decltype(config.*Member)>>(
+				std::clamp(parsed, Min, Max)
 			);
 		},
 		[](const output_configuration& config, const PROJECT_FILE& project_file) noexcept {
 			try {
 				project_file.set_param_string(
 					get_param_key<Key>(),
-					to_string(gsl::narrow_cast<int32_t>(config.*Member)).data()
+					std::to_string(gsl::narrow_cast<std::int32_t>(config.*Member)).data()
 				);
 			} catch (...) {
 				// The host accessor reports no failure; a failed
@@ -112,11 +111,11 @@ consteval setting_descriptor make_descriptor() noexcept {
 /**
  * \brief Every persisted setting, in load and store order.
  */
-static constexpr array setting_descriptors{
+static constexpr std::array setting_descriptors{
 	make_descriptor<video_quality, &output_configuration::video_quality, 1, 100>(),
 	make_descriptor<
 		audio_bit_rate, &output_configuration::audio_bit_rate,
-		to_underlying(audio_bit_rates::kbps_96), to_underlying(audio_bit_rates::kbps_192)
+		std::to_underlying(audio_bit_rates::kbps_96), std::to_underlying(audio_bit_rates::kbps_192)
 	>(),
 	make_descriptor<is_hevc_preferable, &output_configuration::is_hevc_preferable, 0, 1>(),
 	make_descriptor<is_accelerated, &output_configuration::is_accelerated, 0, 1>()
@@ -208,12 +207,12 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 		break;
 	case IDOK:
 		edited.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2)) == 1;
-		edited.video_quality = clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, false), 1u, 100u);
+		edited.video_quality = std::clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, false), 1u, 100u);
 
-		edited.audio_bit_rate = clamp(
+		edited.audio_bit_rate = std::clamp(
 			ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1)),
-			to_underlying(audio_bit_rates::kbps_96),
-			to_underlying(audio_bit_rates::kbps_192)
+			std::to_underlying(audio_bit_rates::kbps_96),
+			std::to_underlying(audio_bit_rates::kbps_192)
 		);
 		edited.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1)) == BST_CHECKED;
 		[[fallthrough]];

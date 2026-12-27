@@ -42,8 +42,6 @@ import mfop.mp4_fast_start;
 
 import std;
 
-using namespace std;
-using namespace std::literals;
 
 using mfop::frame_conversion::byte_span;
 using mfop::frame_conversion::to_byte_span;
@@ -118,8 +116,8 @@ struct output_request {
 	}
 
 	const OUTPUT_INFO& info;
-	filesystem::path savefile;
-	filesystem::path extension;
+	std::filesystem::path savefile;
+	std::filesystem::path extension;
 	bool has_video;
 	bool has_audio;
 	bool is_audio_extension;
@@ -127,10 +125,10 @@ struct output_request {
 	bool is_mp4;
 	resolution video_resolution;
 	frame_rate video_frame_rate;
-	uint32_t audio_channels;
-	uint32_t audio_rate;
-	int32_t frame_count;
-	int32_t audio_sample_count;
+	std::uint32_t audio_channels;
+	std::uint32_t audio_rate;
+	std::int32_t frame_count;
+	std::int32_t audio_sample_count;
 };
 
 /**
@@ -149,7 +147,7 @@ struct sink_writer_callback
 	: winrt::implements<sink_writer_callback, IMFSinkWriterCallback2, IMFSinkWriterCallback> {
 	LOG_HANDLE* logger;
 	wil::unique_event finalized{ wil::EventOptions::ManualReset };
-	atomic<HRESULT> finalize_status{ E_FAIL };
+	std::atomic<HRESULT> finalize_status{ E_FAIL };
 
 	explicit sink_writer_callback(LOG_HANDLE& logger): logger{ &logger } {}
 
@@ -165,16 +163,16 @@ struct sink_writer_callback
 
 	STDMETHODIMP OnStreamError(DWORD stream_index, HRESULT status) noexcept override final {
 		try {
-			logger->error(logger, format(
+			logger->error(logger, std::format(
 				L"Sink writer stream {} failed asynchronously. (0x{:08X})",
-				stream_index, bit_cast<uint32_t>(status)
+				stream_index, std::bit_cast<std::uint32_t>(status)
 			).data());
 		} catch (...) {
 			// A callback must not throw across the COM boundary.
 			try {
-				logger->error(logger, format(
+				logger->error(logger, std::format(
 					L"Reporting the stream error threw. (0x{:08X})",
-					bit_cast<uint32_t>(wil::ResultFromCaughtException())
+					std::bit_cast<std::uint32_t>(wil::ResultFromCaughtException())
 				).data());
 			} catch (...) {}
 		}
@@ -201,11 +199,11 @@ struct sink_writer_callback
 struct sample_ring {
 	struct ring_slot {
 		wil::com_ptr<IMFSample> sample;
-		int64_t ordinal{ -1 };
+		std::int64_t ordinal{ -1 };
 	};
 	gsl::dyn_array<ring_slot> slots;
 
-	explicit sample_ring(size_t ring_size): slots(ring_size) {}
+	explicit sample_ring(std::size_t ring_size): slots(ring_size) {}
 
 	/**
 	 * \brief Acquires the reusable sample for \p ordinal, creating
@@ -214,14 +212,14 @@ struct sample_ring {
 	 * an abort while waiting for the slot to become reusable.
 	 */
 	template<typename MakeBuffer>
-		requires invocable<MakeBuffer>
-	&& convertible_to<invoke_result_t<MakeBuffer>, wil::com_ptr<IMFMediaBuffer>>
+		requires std::invocable<MakeBuffer>
+	&& std::convertible_to<std::invoke_result_t<MakeBuffer>, wil::com_ptr<IMFMediaBuffer>>
 		wil::com_ptr<IMFSample> acquire(
-			IMFSinkWriter& sink_writer, uint32_t stream_index,
-			const output_request& request, int64_t ordinal,
+			IMFSinkWriter& sink_writer, std::uint32_t stream_index,
+			const output_request& request, std::int64_t ordinal,
 			MakeBuffer&& make_buffer
 		) {
-		const size_t slot_index{ gsl::narrow<size_t>(ordinal) % slots.size() };
+		const std::size_t slot_index{ gsl::narrow<std::size_t>(ordinal) % slots.size() };
 		ring_slot& slot{ gsl::at(slots, slot_index) };
 		if (slot.sample) {
 			while (true) {
@@ -229,16 +227,16 @@ struct sample_ring {
 					.cb = gsl::narrow<DWORD>(sizeof(stats))
 				};
 				THROW_IF_FAILED(sink_writer.GetStatistics(stream_index, &stats));
-				if (cmp_greater(stats.qwNumSamplesProcessed, slot.ordinal))
+				if (std::cmp_greater(stats.qwNumSamplesProcessed, slot.ordinal))
 					break;
 				if (request.is_aborted()) return {};
-				this_thread::sleep_for(1ms);
+				std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
 			}
 		} else {
 			wil::com_ptr<IMFSample> sample{};
-			THROW_IF_FAILED(MFCreateSample(out_ptr(sample)));
+			THROW_IF_FAILED(MFCreateSample(std::out_ptr(sample)));
 			THROW_IF_FAILED(sample->AddBuffer(make_buffer().get()));
-			slot.sample = move(sample);
+			slot.sample = std::move(sample);
 		}
 		slot.ordinal = ordinal;
 		return slot.sample;
@@ -258,20 +256,20 @@ struct output_session {
 	stream_set streams;
 	sample_ring video_ring{ 64 };
 	sample_ring audio_ring{ 8 };
-	int64_t audio_submitted{};
+	std::int64_t audio_submitted{};
 	mf_time video_duration{};
 
 	/**
 	 * \brief Encodes one video frame at its timestamp.
 	 * \return False when the host reports an abort.
 	 */
-	bool write_video(const output_request& request, int32_t frame, bool is_accelerated);
+	bool write_video(const output_request& request, std::int32_t frame, bool is_accelerated);
 
 	/**
 	 * \brief Encodes the audio starting at the given sample position.
 	 * \return False when the host reports an abort.
 	 */
-	bool write_audio(const output_request& request, int32_t sample, bool report_progress, LOG_HANDLE& logger);
+	bool write_audio(const output_request& request, std::int32_t sample, bool report_progress, LOG_HANDLE& logger);
 
 	void end_video_segment();
 	void end_audio_segment();
@@ -291,10 +289,10 @@ struct output_session {
  * \brief Returns the upper-cased extension of \p path, dot included,
  * so format decisions compare against one spelling.
  */
-filesystem::path get_upper_extension(const filesystem::path& path) {
-	wstring extension{ path.extension().wstring() };
-	ranges::transform(extension, extension.begin(), [](wchar_t c) {
-		return toupper(c, locale::classic());
+std::filesystem::path get_upper_extension(const std::filesystem::path& path) {
+	std::wstring extension{ path.extension().wstring() };
+	std::ranges::transform(extension, extension.begin(), [](wchar_t c) {
+		return std::toupper(c, std::locale::classic());
 	});
 	return extension;
 }
@@ -303,34 +301,34 @@ output_request::output_request(const OUTPUT_INFO& info):
 	info{ info },
 	savefile{ info.savefile },
 	extension{ get_upper_extension(savefile) },
-	has_video{ cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_VIDEO, 0) },
-	has_audio{ cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_AUDIO, 0) },
+	has_video{ std::cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_VIDEO, 0) },
+	has_audio{ std::cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_AUDIO, 0) },
 	is_audio_extension{ extension == ".WMA" or extension == ".M4A" },
 	is_asf{ extension == ".WMV" or extension == ".WMA" },
 	is_mp4{ extension == ".MP4" or extension == ".M4A" },
 	video_resolution{
-		has_video ? gsl::narrow<uint32_t>(info.w) : 0,
-		has_video ? gsl::narrow<uint32_t>(info.h) : 0
+		has_video ? gsl::narrow<std::uint32_t>(info.w) : 0,
+		has_video ? gsl::narrow<std::uint32_t>(info.h) : 0
 	},
 	video_frame_rate{
-		has_video ? gsl::narrow<uint32_t>(info.rate) : 0,
-		has_video ? gsl::narrow<uint32_t>(info.scale) : 0
+		has_video ? gsl::narrow<std::uint32_t>(info.rate) : 0,
+		has_video ? gsl::narrow<std::uint32_t>(info.scale) : 0
 	},
-	audio_channels{ has_audio ? gsl::narrow<uint32_t>(info.audio_ch) : 0 },
-	audio_rate{ has_audio ? gsl::narrow<uint32_t>(info.audio_rate) : 0 },
+	audio_channels{ has_audio ? gsl::narrow<std::uint32_t>(info.audio_ch) : 0 },
+	audio_rate{ has_audio ? gsl::narrow<std::uint32_t>(info.audio_rate) : 0 },
 	frame_count{ info.n },
 	audio_sample_count{ info.audio_n } {
 	if (not has_video and not has_audio)
-		throw invalid_argument{ "No input found" };
+		throw std::invalid_argument{ "No input found" };
 
 	if (is_audio_extension and not has_audio)
-		throw invalid_argument{ "You've just tried to output audio WITHOUT audio!" };
+		throw std::invalid_argument{ "You've just tried to output audio WITHOUT audio!" };
 
 	if (has_audio and not is_asf) {
 		if (audio_rate != 44100 and audio_rate != 48000)
-			throw invalid_argument{ "AAC supports only 44100 or 48000 Hz audio" };
+			throw std::invalid_argument{ "AAC supports only 44100 or 48000 Hz audio" };
 		if (audio_channels != 1 and audio_channels != 2 and audio_channels != 6)
-			throw invalid_argument{ "AAC supports only 1, 2, or 6 audio channels" };
+			throw std::invalid_argument{ "AAC supports only 1, 2, or 6 audio channels" };
 	}
 }
 
@@ -346,7 +344,7 @@ constexpr winrt::guid get_suitable_output_video_format_guid(const output_request
 
 byte_span output_request::video_frame(int frame) const {
 	void* ptr{ info.func_get_video(frame, FCC('YUY2')) };
-	const size_t size{ 2uz * video_resolution.width * video_resolution.height };
+	const std::size_t size{ 2uz * video_resolution.width * video_resolution.height };
 	const gsl::strict_not_null<void*> ptr_not_null{ ptr };
 	return to_byte_span(ptr_not_null, size);
 }
@@ -357,7 +355,7 @@ byte_span output_request::audio_samples(int start) const {
 	if (actual_samples <= 0) return {};
 
 	const gsl::strict_not_null<void*> ptr_not_null{ ptr };
-	const size_t byte_count{ gsl::narrow<size_t>(actual_samples) * get_pcm_block_alignment(audio_channels) };
+	const std::size_t byte_count{ gsl::narrow<std::size_t>(actual_samples) * get_pcm_block_alignment(audio_channels) };
 	return to_byte_span(ptr_not_null, byte_count);
 }
 
@@ -370,27 +368,27 @@ output_session make_session(
 	const configure::output_configuration& configuration,
 	LOG_HANDLE& logger
 ) {
-	optional<winrt::guid> output_video_format;
+	std::optional<winrt::guid> output_video_format;
 
 	if (request.has_video and not request.is_audio_extension)
 		output_video_format = get_suitable_output_video_format_guid(request, configuration.is_hevc_preferable);
 
 	stream_set streams{ make_input_media_types(
 		request.has_video and output_video_format.has_value()
-			? optional<media_types::video_input>{ media_types::video_input{ request.video_resolution, request.video_frame_rate } }
-			: nullopt,
+			? std::optional<media_types::video_input>{ media_types::video_input{ request.video_resolution, request.video_frame_rate } }
+			: std::nullopt,
 		request.has_audio
-			? optional<media_types::audio_input>{ media_types::audio_input{ request.audio_channels, request.audio_rate } }
-			: nullopt,
+			? std::optional<media_types::audio_input>{ media_types::audio_input{ request.audio_channels, request.audio_rate } }
+			: std::nullopt,
 		configuration.is_accelerated,
 		request.is_asf
 	) };
 
-	optional<wil::com_ptr<IMFMediaType>> output_video_media_type;
+	std::optional<wil::com_ptr<IMFMediaType>> output_video_media_type;
 	if (streams.video.has_value() and output_video_format.has_value())
 		output_video_media_type = make_output_media_type(*streams.video->input_media_type, output_video_format.value(), logger);
 
-	optional<wil::com_ptr<IMFMediaType>> output_audio_media_type;
+	std::optional<wil::com_ptr<IMFMediaType>> output_audio_media_type;
 	if (streams.audio.has_value())
 		output_audio_media_type = make_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf);
 
@@ -406,10 +404,10 @@ output_session make_session(
 
 	THROW_IF_FAILED(sink_writer->BeginWriting());
 
-	return { .sink_writer = move(sink_writer), .callback = move(callback), .streams = move(streams) };
+	return { .sink_writer = std::move(sink_writer), .callback = std::move(callback), .streams = std::move(streams) };
 }
 
-bool output_session::write_video(const output_request& request, int32_t frame, bool is_accelerated) {
+bool output_session::write_video(const output_request& request, std::int32_t frame, bool is_accelerated) {
 	if (request.is_aborted()) return false;
 
 	request.report_video_progress(frame);
@@ -423,7 +421,7 @@ bool output_session::write_video(const output_request& request, int32_t frame, b
 	if (not sample) return false;
 
 	wil::com_ptr<IMFMediaBuffer> buffer{};
-	THROW_IF_FAILED(sample->GetBufferByIndex(0, out_ptr(buffer)));
+	THROW_IF_FAILED(sample->GetBufferByIndex(0, std::out_ptr(buffer)));
 	const byte_span yuy2{ request.video_frame(frame) };
 	frame_conversion::copy_frame(
 		{ request.video_resolution.width, request.video_resolution.height },
@@ -442,7 +440,7 @@ bool output_session::write_video(const output_request& request, int32_t frame, b
  *         samples remain.
  */
 bool output_session::write_audio(
-	const output_request& request, int32_t n, bool report_progress, LOG_HANDLE& logger
+	const output_request& request, std::int32_t n, bool report_progress, LOG_HANDLE& logger
 ) {
 	const stream& stream{ *streams.audio };
 	if (request.is_aborted()) return false;
@@ -453,27 +451,27 @@ bool output_session::write_audio(
 	if (audio_data.empty()) {
 		// Empty is expected only at the end; anywhere else it leaves a
 		// silent gap in the stream, which SendStreamTick exists for.
-		logger.warn(&logger, format(
+		logger.warn(&logger, std::format(
 			L"Audio gap: no samples at {} of {}.", n, request.audio_sample_count
 		).data());
 		return true;
 	}
 
-	const size_t actual_samples{ audio_data.size() / get_pcm_block_alignment(request.audio_channels) };
-	const int32_t expected_samples{ min<int32_t>(
-		gsl::narrow<int32_t>(request.audio_rate), request.audio_sample_count - n
+	const std::size_t actual_samples{ audio_data.size() / get_pcm_block_alignment(request.audio_channels) };
+	const std::int32_t expected_samples{ std::min<std::int32_t>(
+		gsl::narrow<std::int32_t>(request.audio_rate), request.audio_sample_count - n
 	) };
-	if (actual_samples < gsl::narrow<size_t>(expected_samples)) {
-		logger.warn(&logger, format(
+	if (actual_samples < gsl::narrow<std::size_t>(expected_samples)) {
+		logger.warn(&logger, std::format(
 			L"Audio gap: {} of {} samples at {} of {}.",
 			actual_samples, expected_samples, n, request.audio_sample_count
 		).data());
 	}
 
-	const mf_time sample_duration{ 10'000'000LL * gsl::narrow<int64_t>(actual_samples) / request.audio_rate };
+	const mf_time sample_duration{ 10'000'000LL * gsl::narrow<std::int64_t>(actual_samples) / request.audio_rate };
 	const mf_time sample_time{ 10'000'000LL * n / request.audio_rate };
 
-	const uint32_t buffer_size{ gsl::narrow<uint32_t>(
+	const std::uint32_t buffer_size{ gsl::narrow<std::uint32_t>(
 		request.audio_rate * get_pcm_block_alignment(request.audio_channels)
 	) };
 	const wil::com_ptr<IMFSample> sample{ audio_ring.acquire(
@@ -487,7 +485,7 @@ bool output_session::write_audio(
 	if (not sample) return false;
 
 	wil::com_ptr<IMFMediaBuffer> buffer{};
-	THROW_IF_FAILED(sample->GetBufferByIndex(0, out_ptr(buffer)));
+	THROW_IF_FAILED(sample->GetBufferByIndex(0, std::out_ptr(buffer)));
 	frame_conversion::copy_wave(*buffer, audio_data);
 
 	THROW_IF_FAILED(sample->SetSampleTime(sample_time.count()));
@@ -519,14 +517,14 @@ void output_session::abort(LOG_HANDLE& logger) const noexcept {
 		logger.info(&logger, L"Aborting...");
 		const HRESULT hr{ finalize() };
 		if (FAILED(hr)) {
-			logger.error(&logger, format(L"Finalize failed. (0x{:08X})", bit_cast<uint32_t>(hr)).data());
+			logger.error(&logger, std::format(L"Finalize failed. (0x{:08X})", std::bit_cast<std::uint32_t>(hr)).data());
 		}
 	} catch (...) {
 		// abort() runs from a scope guard; it must not throw.
 		try {
-			logger.error(&logger, format(
+			logger.error(&logger, std::format(
 				L"Finalize threw. (0x{:08X})",
-				bit_cast<uint32_t>(wil::ResultFromCaughtException())
+				std::bit_cast<std::uint32_t>(wil::ResultFromCaughtException())
 			).data());
 		} catch (...) {}
 	}
@@ -545,7 +543,7 @@ inline wil::unique_call<decltype(&::MFShutdown), ::MFShutdown> MFStartup(DWORD f
  * \brief Logs the effective encoder settings for the run.
  */
 void log_configuration(const configure::output_configuration& configuration, LOG_HANDLE& logger) {
-	logger.info(&logger, format(
+	logger.info(&logger, std::format(
 		L"MP4 video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
 		configuration.is_hevc_preferable ? L"HEVC" : L"H.264",
 		configuration.video_quality,
@@ -589,8 +587,8 @@ bool output_file(
 
 		// Interleave by timestamp. Sending all video and then all audio
 		// forces the muxer to buffer one stream while waiting for the other.
-		int32_t frame{ 0 };
-		int32_t sample{ 0 };
+		std::int32_t frame{ 0 };
+		std::int32_t sample{ 0 };
 		bool video_ended{ false };
 		bool audio_ended{ false };
 		while ((session.streams.video.has_value() and frame < request.frame_count)
@@ -619,7 +617,7 @@ bool output_file(
 			} else if (session.streams.audio.has_value()) {
 				if (not session.write_audio(request, sample, not session.streams.video.has_value(), logger))
 					return false;
-				sample += gsl::narrow<int32_t>(request.audio_rate);
+				sample += gsl::narrow<std::int32_t>(request.audio_rate);
 			}
 		}
 
@@ -627,7 +625,7 @@ bool output_file(
 		const HRESULT finalize_hr{ session.finalize() };
 		deferred_abort.release();
 		if (FAILED(finalize_hr)) {
-			logger.error(&logger, format(L"Finalize failed. (0x{:08X})", bit_cast<uint32_t>(finalize_hr)).data());
+			logger.error(&logger, std::format(L"Finalize failed. (0x{:08X})", std::bit_cast<std::uint32_t>(finalize_hr)).data());
 			return false;
 		}
 
@@ -636,9 +634,9 @@ bool output_file(
 			try {
 				relocated = mp4_fast_start::relocate_moov_before_mdat(request.savefile);
 			} catch (...) {
-				logger.warn(&logger, format(
+				logger.warn(&logger, std::format(
 					L"Fast start relocation threw. (0x{:08X})",
-					bit_cast<uint32_t>(wil::ResultFromCaughtException())
+					std::bit_cast<std::uint32_t>(wil::ResultFromCaughtException())
 				).data());
 				relocated = false;
 			}
@@ -663,9 +661,9 @@ bool output_file(
 		return false;
 	} catch (...) {
 		try {
-			logger.error(&logger, format(
+			logger.error(&logger, std::format(
 				L"An unexpected error occurred. (0x{:08X})",
-				bit_cast<uint32_t>(wil::ResultFromCaughtException())
+				std::bit_cast<std::uint32_t>(wil::ResultFromCaughtException())
 			).data());
 		} catch (...) {}
 		return false;

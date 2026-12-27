@@ -16,7 +16,6 @@ module mfop.mp4_fast_start;
 
 import std;
 
-using namespace std;
 
 namespace mfop::mp4_fast_start {
 
@@ -37,34 +36,34 @@ namespace {
  * \brief One top-level MP4 box: file offset, total size, and type.
  */
 struct mp4_box {
-	uint64_t offset{};
-	uint64_t size{};
-	array<char, 4> type{};
+	std::uint64_t offset{};
+	std::uint64_t size{};
+	std::array<char, 4> type{};
 };
 
 /**
  * \brief Reads a big-endian unsigned integer.
  */
-template<unsigned_integral UInt>
+template<std::unsigned_integral UInt>
 constexpr UInt read_be(gsl::span<const unsigned char, sizeof(UInt)> p) {
-	array<unsigned char, sizeof(UInt)> bytes{};
-	ranges::copy(p, bytes.begin());
-	const UInt value{ bit_cast<UInt>(bytes) };
-	if constexpr (endian::native == endian::big) {
+	std::array<unsigned char, sizeof(UInt)> bytes{};
+	std::ranges::copy(p, bytes.begin());
+	const UInt value{ std::bit_cast<UInt>(bytes) };
+	if constexpr (std::endian::native == std::endian::big) {
 		return value;
 	} else {
-		return byteswap(value);
+		return std::byteswap(value);
 	}
 }
 
 /**
  * \brief Writes a big-endian unsigned integer.
  */
-template<unsigned_integral UInt>
+template<std::unsigned_integral UInt>
 constexpr void write_be(gsl::span<unsigned char, sizeof(UInt)> p, UInt value) {
-	const UInt swapped{ endian::native == endian::big ? value : byteswap(value) };
-	const array<unsigned char, sizeof(UInt)> bytes{ bit_cast<array<unsigned char, sizeof(UInt)>>(swapped) };
-	ranges::copy(bytes, p.begin());
+	const UInt swapped{ std::endian::native == std::endian::big ? value : std::byteswap(value) };
+	const std::array<unsigned char, sizeof(UInt)> bytes{ std::bit_cast<std::array<unsigned char, sizeof(UInt)>>(swapped) };
+	std::ranges::copy(bytes, p.begin());
 }
 
 /**
@@ -74,23 +73,23 @@ constexpr void write_be(gsl::span<unsigned char, sizeof(UInt)> p, UInt value) {
  * of the file. Stops at the first truncated or malformed box,
  * returning the boxes read so far.
  */
-vector<mp4_box> read_top_level_boxes(ifstream& input, uint64_t file_size) {
-	vector<mp4_box> boxes;
-	uint64_t offset{ 0 };
+std::vector<mp4_box> read_top_level_boxes(std::ifstream& input, std::uint64_t file_size) {
+	std::vector<mp4_box> boxes;
+	std::uint64_t offset{ 0 };
 	while (offset + 8 <= file_size) {
-		array<unsigned char, 16> header{};
-		input.seekg(gsl::narrow<streamoff>(offset));
+		std::array<unsigned char, 16> header{};
+		input.seekg(gsl::narrow<std::streamoff>(offset));
 		[[gsl::suppress("type.1", justification: "istream reads into a char buffer; the header bytes are parsed as unsigned char")]]
 		input.read(reinterpret_cast<char*>(header.data()), 8);
 		if (not input) break;
 
-		uint64_t size{ read_be<uint32_t>(gsl::span{ header }.first<sizeof(uint32_t)>()) };
-		size_t header_size{ 8uz };
+		std::uint64_t size{ read_be<std::uint32_t>(gsl::span{ header }.first<sizeof(std::uint32_t)>()) };
+		std::size_t header_size{ 8uz };
 		if (size == 1) {
 			[[gsl::suppress("type.1", justification: "istream reads into a char buffer; the header bytes are parsed as unsigned char")]]
-			input.read(reinterpret_cast<char*>(gsl::span{ header }.subspan<8, sizeof(uint64_t)>().data()), 8);
+			input.read(reinterpret_cast<char*>(gsl::span{ header }.subspan<8, sizeof(std::uint64_t)>().data()), 8);
 			if (not input) break;
-			size = read_be<uint64_t>(gsl::span{ header }.subspan<8, sizeof(uint64_t)>());
+			size = read_be<std::uint64_t>(gsl::span{ header }.subspan<8, sizeof(std::uint64_t)>());
 			header_size = 16;
 		} else if (size == 0) {
 			size = file_size - offset;
@@ -98,7 +97,7 @@ vector<mp4_box> read_top_level_boxes(ifstream& input, uint64_t file_size) {
 		if (size < header_size or offset + size > file_size) break;
 
 		mp4_box box{ offset, size, {} };
-		ranges::copy_n(header.begin() + 4, 4, box.type.begin());
+		std::ranges::copy_n(header.begin() + 4, 4, box.type.begin());
 		boxes.push_back(box);
 		offset += size;
 	}
@@ -112,52 +111,52 @@ vector<mp4_box> read_top_level_boxes(ifstream& input, uint64_t file_size) {
  * partly modified; the caller discards it.
  * \return False on a malformed box or a 32-bit offset overflow.
  */
-bool adjust_chunk_offsets(gsl::span<unsigned char> box, uint64_t delta) {
-	static constexpr array container_types{
-		array{ 'm', 'o', 'o', 'v' },
-		array{ 't', 'r', 'a', 'k' },
-		array{ 'm', 'd', 'i', 'a' },
-		array{ 'm', 'i', 'n', 'f' },
-		array{ 's', 't', 'b', 'l' }
+bool adjust_chunk_offsets(gsl::span<unsigned char> box, std::uint64_t delta) {
+	static constexpr std::array container_types{
+		std::array{ 'm', 'o', 'o', 'v' },
+		std::array{ 't', 'r', 'a', 'k' },
+		std::array{ 'm', 'd', 'i', 'a' },
+		std::array{ 'm', 'i', 'n', 'f' },
+		std::array{ 's', 't', 'b', 'l' }
 	};
 
-	size_t offset{ 0 };
+	std::size_t offset{ 0 };
 	while (offset + 8 <= box.size()) {
-		const uint32_t size32{ read_be<uint32_t>(box.subspan(offset).first<sizeof(uint32_t)>()) };
-		uint64_t size{ size32 };
-		size_t header_size{ 8uz };
+		const std::uint32_t size32{ read_be<std::uint32_t>(box.subspan(offset).first<sizeof(std::uint32_t)>()) };
+		std::uint64_t size{ size32 };
+		std::size_t header_size{ 8uz };
 		if (size32 == 1) {
 			if (offset + 16 > box.size()) return false;
-			size = read_be<uint64_t>(box.subspan(offset + 8).first<sizeof(uint64_t)>());
+			size = read_be<std::uint64_t>(box.subspan(offset + 8).first<sizeof(std::uint64_t)>());
 			header_size = 16;
 		} else if (size32 == 0) {
 			size = box.size() - offset;
 		}
 		if (size < header_size or offset + size > box.size()) return false;
 
-		array<char, 4> type{};
-		ranges::copy_n(box.begin() + offset + 4, 4, type.begin());
-		const gsl::span<unsigned char> payload{ box.subspan(offset + header_size, gsl::narrow<size_t>(size) - header_size) };
+		std::array<char, 4> type{};
+		std::ranges::copy_n(box.begin() + offset + 4, 4, type.begin());
+		const gsl::span<unsigned char> payload{ box.subspan(offset + header_size, gsl::narrow<std::size_t>(size) - header_size) };
 
-		if (ranges::contains(container_types, type)) {
+		if (std::ranges::contains(container_types, type)) {
 			if (not adjust_chunk_offsets(payload, delta)) return false;
-		} else if (type == array{ 's', 't', 'c', 'o' } or type == array{ 'c', 'o', '6', '4' }) {
-			const size_t entry_size{ gsl::at(type, 0) == 's' ? sizeof(uint32_t) : sizeof(uint64_t) };
+		} else if (type == std::array{ 's', 't', 'c', 'o' } or type == std::array{ 'c', 'o', '6', '4' }) {
+			const std::size_t entry_size{ gsl::at(type, 0) == 's' ? sizeof(std::uint32_t) : sizeof(std::uint64_t) };
 			if (payload.size() < 8) return false;
-			const uint32_t entry_count{ read_be<uint32_t>(payload.subspan(4).first<sizeof(uint32_t)>()) };
+			const std::uint32_t entry_count{ read_be<std::uint32_t>(payload.subspan(4).first<sizeof(std::uint32_t)>()) };
 			if (payload.size() < 8 + entry_count * entry_size) return false;
-			for (const uint32_t i : views::iota(0u, entry_count)) {
+			for (const std::uint32_t i : std::views::iota(0u, entry_count)) {
 				const gsl::span<unsigned char> entry{ payload.subspan(8 + i * entry_size, entry_size) };
-				if (entry_size == sizeof(uint32_t)) {
-					const uint64_t value{ static_cast<uint64_t>(read_be<uint32_t>(entry.first<sizeof(uint32_t)>())) + delta };
-					if (value > numeric_limits<uint32_t>::max()) return false;
-					write_be<uint32_t>(entry.first<sizeof(uint32_t)>(), gsl::narrow<uint32_t>(value));
+				if (entry_size == sizeof(std::uint32_t)) {
+					const std::uint64_t value{ static_cast<std::uint64_t>(read_be<std::uint32_t>(entry.first<sizeof(std::uint32_t)>())) + delta };
+					if (value > std::numeric_limits<std::uint32_t>::max()) return false;
+					write_be<std::uint32_t>(entry.first<sizeof(std::uint32_t)>(), gsl::narrow<std::uint32_t>(value));
 				} else {
-					write_be<uint64_t>(entry.first<sizeof(uint64_t)>(), read_be<uint64_t>(entry.first<sizeof(uint64_t)>()) + delta);
+					write_be<std::uint64_t>(entry.first<sizeof(std::uint64_t)>(), read_be<std::uint64_t>(entry.first<sizeof(std::uint64_t)>()) + delta);
 				}
 			}
 		}
-		offset += gsl::narrow<size_t>(size);
+		offset += gsl::narrow<std::size_t>(size);
 	}
 	return offset == box.size();
 }
@@ -166,15 +165,15 @@ bool adjust_chunk_offsets(gsl::span<unsigned char> box, uint64_t delta) {
  * \brief Copies the byte range [\p begin, \p end) between streams.
  * \return False on a short read or a failed write.
  */
-bool copy_range(ifstream& input, ofstream& output, uint64_t begin, uint64_t end) {
-	vector<char> buffer(1024 * 1024);
-	input.seekg(gsl::narrow<streamoff>(begin));
-	uint64_t remaining{ end - begin };
+bool copy_range(std::ifstream& input, std::ofstream& output, std::uint64_t begin, std::uint64_t end) {
+	std::vector<char> buffer(1024 * 1024);
+	input.seekg(gsl::narrow<std::streamoff>(begin));
+	std::uint64_t remaining{ end - begin };
 	while (remaining > 0) {
-		const uint64_t chunk{ remaining < buffer.size() ? remaining : static_cast<uint64_t>(buffer.size()) };
-		input.read(buffer.data(), gsl::narrow<streamsize>(chunk));
-		if (input.gcount() != gsl::narrow<streamsize>(chunk)) return false;
-		output.write(buffer.data(), gsl::narrow<streamsize>(chunk));
+		const std::uint64_t chunk{ remaining < buffer.size() ? remaining : static_cast<std::uint64_t>(buffer.size()) };
+		input.read(buffer.data(), gsl::narrow<std::streamsize>(chunk));
+		if (input.gcount() != gsl::narrow<std::streamsize>(chunk)) return false;
+		output.write(buffer.data(), gsl::narrow<std::streamsize>(chunk));
 		if (not output) return false;
 		remaining -= chunk;
 	}
@@ -187,71 +186,71 @@ bool copy_range(ifstream& input, ofstream& output, uint64_t begin, uint64_t end)
  * \brief Implementation of mp4_fast_start::relocate_moov_before_mdat;
  * see the mfop.mp4_fast_start interface.
  */
-bool relocate_moov_before_mdat(const filesystem::path& path) {
-	ifstream input{ path, ios::binary };
+bool relocate_moov_before_mdat(const std::filesystem::path& path) {
+	std::ifstream input{ path, std::ios::binary };
 	if (not input) return false;
 
-	const uint64_t file_size{ filesystem::file_size(path) };
-	const vector<mp4_box> boxes{ read_top_level_boxes(input, file_size) };
+	const std::uint64_t file_size{ std::filesystem::file_size(path) };
+	const std::vector<mp4_box> boxes{ read_top_level_boxes(input, file_size) };
 
-	const auto find_box{ [&](array<char, 4> type) -> optional<mp4_box> {
-		const vector<mp4_box>::const_iterator it{ ranges::find(boxes, type, &mp4_box::type) };
-		return it == boxes.end() ? nullopt : optional{ *it };
+	const auto find_box{ [&](std::array<char, 4> type) -> std::optional<mp4_box> {
+		const std::vector<mp4_box>::const_iterator it{ std::ranges::find(boxes, type, &mp4_box::type) };
+		return it == boxes.end() ? std::nullopt : std::optional{ *it };
 	} };
-	const optional<mp4_box> moov{ find_box(array{ 'm', 'o', 'o', 'v' }) };
-	const optional<mp4_box> mdat{ find_box(array{ 'm', 'd', 'a', 't' }) };
+	const std::optional<mp4_box> moov{ find_box(std::array{ 'm', 'o', 'o', 'v' }) };
+	const std::optional<mp4_box> mdat{ find_box(std::array{ 'm', 'd', 'a', 't' }) };
 	if (not moov.has_value() or not mdat.has_value()) return false;
 	if (moov->offset < mdat->offset) return true;
 
 	// Read moov and shift its chunk offsets by its own size: everything
 	// from mdat onwards moves that far when moov is inserted before it.
-	vector<unsigned char> moov_data(gsl::narrow<size_t>(moov->size));
-	input.seekg(gsl::narrow<streamoff>(moov->offset));
+	std::vector<unsigned char> moov_data(gsl::narrow<std::size_t>(moov->size));
+	input.seekg(gsl::narrow<std::streamoff>(moov->offset));
 	[[gsl::suppress("type.1", justification: "istream reads into a char buffer; moov bytes are parsed as unsigned char")]]
-	input.read(reinterpret_cast<char*>(moov_data.data()), gsl::narrow<streamsize>(moov_data.size()));
+	input.read(reinterpret_cast<char*>(moov_data.data()), gsl::narrow<std::streamsize>(moov_data.size()));
 	if (not input) return false;
 	if (not adjust_chunk_offsets(moov_data, moov->size)) return false;
 
-	filesystem::path temp_path{ path };
+	std::filesystem::path temp_path{ path };
 	temp_path += L".faststart.tmp";
 	{
-		ofstream output{ temp_path, ios::binary | ios::trunc };
+		std::ofstream output{ temp_path, std::ios::binary | std::ios::trunc };
 		if (not output) return false;
 		const bool ok{
 			copy_range(input, output, 0, mdat->offset)
 			and [&] {
 				[[gsl::suppress("type.1", justification: "ostream writes from a char buffer; moov bytes are held as unsigned char")]]
-				output.write(reinterpret_cast<const char*>(moov_data.data()), gsl::narrow<streamsize>(moov_data.size()));
+				output.write(reinterpret_cast<const char*>(moov_data.data()), gsl::narrow<std::streamsize>(moov_data.size()));
 				return static_cast<bool>(output);
 			}()
 			and copy_range(input, output, mdat->offset, moov->offset)
 			and copy_range(input, output, moov->offset + moov->size, file_size)
 		};
 		output.close();
-		if (not ok or filesystem::file_size(temp_path) != file_size) {
-			filesystem::remove(temp_path);
+		if (not ok or std::filesystem::file_size(temp_path) != file_size) {
+			std::filesystem::remove(temp_path);
 			return false;
 		}
 	}
 	input.close();
 
 	// Replace the original, keeping a backup until the swap succeeds.
-	filesystem::path backup_path{ path };
+	std::filesystem::path backup_path{ path };
 	backup_path += L".faststart.bak";
-	filesystem::remove(backup_path);
-	error_code ec;
-	filesystem::rename(path, backup_path, ec);
+	std::filesystem::remove(backup_path);
+	std::error_code ec;
+	std::filesystem::rename(path, backup_path, ec);
 	if (ec) {
-		filesystem::remove(temp_path);
+		std::filesystem::remove(temp_path);
 		return false;
 	}
-	filesystem::rename(temp_path, path, ec);
+	std::filesystem::rename(temp_path, path, ec);
 	if (ec) {
-		filesystem::rename(backup_path, path, ec);
-		filesystem::remove(temp_path);
+		std::filesystem::rename(backup_path, path, ec);
+		std::filesystem::remove(temp_path);
 		return false;
 	}
-	filesystem::remove(backup_path);
+	std::filesystem::remove(backup_path);
 	return true;
 }
 

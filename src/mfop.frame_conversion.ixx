@@ -16,7 +16,6 @@ export module mfop.frame_conversion;
 
 import std;
 
-using namespace std;
 
 namespace mfop::frame_conversion {
 
@@ -28,8 +27,8 @@ export {
 	 * \brief Video frame size in pixels.
 	 */
 	struct frame_size {
-		uint32_t width{};
-		uint32_t height{};
+		std::uint32_t width{};
+		std::uint32_t height{};
 	};
 
 	/**
@@ -38,7 +37,7 @@ export {
 	 * The caller guarantees the storage is alive and that large; this
 	 * only starts the byte lifetimes for the span.
 	 */
-	writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, size_t size);
+	writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, std::size_t size);
 
 	/**
 	 * \brief Deinterleaves one YUY2 row into a plane row.
@@ -48,8 +47,8 @@ export {
 	__declspec(noalias) void deinterleave_row(
 		gsl::strict_not_null<const unsigned char* __restrict> src_row,
 		gsl::strict_not_null<unsigned char* __restrict> dest_row,
-		size_t width,
-		size_t offset
+		std::size_t width,
+		std::size_t offset
 	);
 
 	/**

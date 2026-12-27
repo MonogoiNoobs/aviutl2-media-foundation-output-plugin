@@ -20,7 +20,6 @@ export module mfop:configure;
 
 import std;
 
-using namespace std;
 
 namespace mfop::configure {
 /**
@@ -41,8 +40,8 @@ export {
 	 * Each key selects the project-file parameter name and the default
 	 * value at compile time; the underlying type is the stored type.
 	 */
-	enum struct video_quality: int32_t {};
-	enum struct audio_bit_rate: int32_t {};
+	enum struct video_quality: std::int32_t {};
+	enum struct audio_bit_rate: std::int32_t {};
 	enum struct is_hevc_preferable: bool {};
 	enum struct is_accelerated: bool {};
 
@@ -55,10 +54,10 @@ export {
 	 * is_accelerated enables the D3D11 hardware transform path.
 	 */
 	struct output_configuration {
-		underlying_type<video_quality>::type video_quality{ 70 };
-		underlying_type<audio_bit_rate>::type audio_bit_rate{ to_underlying(audio_bit_rates::kbps_192) };
-		underlying_type<is_hevc_preferable>::type is_hevc_preferable{ false };
-		underlying_type<is_accelerated>::type is_accelerated{ false };
+		std::underlying_type<video_quality>::type video_quality{ 70 };
+		std::underlying_type<audio_bit_rate>::type audio_bit_rate{ std::to_underlying(audio_bit_rates::kbps_192) };
+		std::underlying_type<is_hevc_preferable>::type is_hevc_preferable{ false };
+		std::underlying_type<is_accelerated>::type is_accelerated{ false };
 	};
 
 	/**

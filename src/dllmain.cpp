@@ -20,8 +20,6 @@
 import std;
 import mfop;
 
-using namespace std;
-using namespace mfop;
 
 namespace {
 
@@ -34,13 +32,13 @@ LOG_HANDLE* aviutl_logger;
  * no user data, so the state lives in static storage at the entry
  * point. The optional stays empty until a project load fills it.
  */
-optional<configure::output_configuration> config{};
+std::optional<mfop::configure::output_configuration> config{};
 
 /**
  * \brief Returns the shared configuration, creating the default
  * one when no project load has filled it yet.
  */
-configure::output_configuration& ensure_config() noexcept {
+mfop::configure::output_configuration& ensure_config() noexcept {
 	if (not config.has_value()) config.emplace();
 	return *config;
 }
@@ -53,7 +51,7 @@ configure::output_configuration& ensure_config() noexcept {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool output(OUTPUT_INFO* oip) noexcept {
 	if (oip == nullptr or not config.has_value() or aviutl_logger == nullptr) return false;
-	return output_file(*oip, *config, *aviutl_logger);
+	return mfop::output_file(*oip, *config, *aviutl_logger);
 }
 
 /**
@@ -61,7 +59,7 @@ bool output(OUTPUT_INFO* oip) noexcept {
  */
 bool open_configuration_dialog(HWND window, HINSTANCE instance) {
 	if (window == nullptr or instance == nullptr) return false;
-	configure::open_dialog(ensure_config(), gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
+	mfop::configure::open_dialog(ensure_config(), gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
 	return true;
 }
 
@@ -72,7 +70,7 @@ bool open_configuration_dialog(HWND window, HINSTANCE instance) {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
-	configure::load(config.emplace(), *project_file);
+	mfop::configure::load(config.emplace(), *project_file);
 	return true;
 }
 
@@ -83,7 +81,7 @@ bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
-	return configure::store(ensure_config(), *project_file);
+	return mfop::configure::store(ensure_config(), *project_file);
 }
 
 }
@@ -93,7 +91,7 @@ bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
  */
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 	wil::DLLMain(instance, reason, reserved);
-	setlocale(0, ".UTF8");
+	std::setlocale(0, ".UTF8");
 	return TRUE;
 }
 

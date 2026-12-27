@@ -12,29 +12,28 @@ import mfop.mp4_fast_start;
 
 import std;
 
-using namespace std;
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 namespace fs = std::filesystem;
 
 namespace {
 
-template<unsigned_integral UInt>
-void append_be(vector<unsigned char>& out, UInt value) {
-	const UInt swapped{ endian::native == endian::big ? value : byteswap(value) };
-	const array<unsigned char, sizeof(UInt)> bytes{ bit_cast<array<unsigned char, sizeof(UInt)>>(swapped) };
+template<std::unsigned_integral UInt>
+void append_be(std::vector<unsigned char>& out, UInt value) {
+	const UInt swapped{ std::endian::native == std::endian::big ? value : std::byteswap(value) };
+	const std::array<unsigned char, sizeof(UInt)> bytes{ std::bit_cast<std::array<unsigned char, sizeof(UInt)>>(swapped) };
 	out.append_range(bytes);
 }
 
-void append_type(vector<unsigned char>& out, array<char, 4> type) {
+void append_type(std::vector<unsigned char>& out, std::array<char, 4> type) {
 	for (const char c : type) out.push_back(static_cast<unsigned char>(c));
 }
 
 /**
  * \brief Builds a box with a 32-bit size around \p payload.
  */
-vector<unsigned char> box(array<char, 4> type, const vector<unsigned char>& payload) {
-	vector<unsigned char> out;
-	append_be<uint32_t>(out, static_cast<uint32_t>(payload.size() + 8));
+std::vector<unsigned char> box(std::array<char, 4> type, const std::vector<unsigned char>& payload) {
+	std::vector<unsigned char> out;
+	append_be<std::uint32_t>(out, static_cast<std::uint32_t>(payload.size() + 8));
 	append_type(out, type);
 	out.append_range(payload);
 	return out;
@@ -43,11 +42,11 @@ vector<unsigned char> box(array<char, 4> type, const vector<unsigned char>& payl
 /**
  * \brief Builds a box with a 64-bit largesize around \p payload.
  */
-vector<unsigned char> large_box(array<char, 4> type, const vector<unsigned char>& payload) {
-	vector<unsigned char> out;
-	append_be<uint32_t>(out, 1);
+std::vector<unsigned char> large_box(std::array<char, 4> type, const std::vector<unsigned char>& payload) {
+	std::vector<unsigned char> out;
+	append_be<std::uint32_t>(out, 1);
 	append_type(out, type);
-	append_be<uint64_t>(out, payload.size() + 16);
+	append_be<std::uint64_t>(out, payload.size() + 16);
 	out.append_range(payload);
 	return out;
 }
@@ -55,16 +54,16 @@ vector<unsigned char> large_box(array<char, 4> type, const vector<unsigned char>
 /**
  * \brief Builds a size-0 box extending to the end of the file.
  */
-vector<unsigned char> open_box(array<char, 4> type, const vector<unsigned char>& payload) {
-	vector<unsigned char> out;
-	append_be<uint32_t>(out, 0);
+std::vector<unsigned char> open_box(std::array<char, 4> type, const std::vector<unsigned char>& payload) {
+	std::vector<unsigned char> out;
+	append_be<std::uint32_t>(out, 0);
 	append_type(out, type);
 	out.append_range(payload);
 	return out;
 }
 
-vector<unsigned char> concat(initializer_list<vector<unsigned char>> parts) {
-	vector<unsigned char> out;
+std::vector<unsigned char> concat(std::initializer_list<std::vector<unsigned char>> parts) {
+	std::vector<unsigned char> out;
 	for (const auto& part : parts) out.append_range(part);
 	return out;
 }
@@ -72,34 +71,34 @@ vector<unsigned char> concat(initializer_list<vector<unsigned char>> parts) {
 /**
  * \brief An stco or co64 box holding \p entries.
  */
-vector<unsigned char> chunk_offsets(bool wide, initializer_list<uint64_t> entries) {
-	vector<unsigned char> payload;
-	append_be<uint32_t>(payload, 0); // version and flags
-	append_be<uint32_t>(payload, static_cast<uint32_t>(entries.size()));
-	for (const uint64_t entry : entries) {
-		if (wide) append_be<uint64_t>(payload, entry);
-		else append_be<uint32_t>(payload, static_cast<uint32_t>(entry));
+std::vector<unsigned char> chunk_offsets(bool wide, std::initializer_list<std::uint64_t> entries) {
+	std::vector<unsigned char> payload;
+	append_be<std::uint32_t>(payload, 0); // version and flags
+	append_be<std::uint32_t>(payload, static_cast<std::uint32_t>(entries.size()));
+	for (const std::uint64_t entry : entries) {
+		if (wide) append_be<std::uint64_t>(payload, entry);
+		else append_be<std::uint32_t>(payload, static_cast<std::uint32_t>(entry));
 	}
-	return box(wide ? array{ 'c', 'o', '6', '4' } : array{ 's', 't', 'c', 'o' }, payload);
+	return box(wide ? std::array{ 'c', 'o', '6', '4' } : std::array{ 's', 't', 'c', 'o' }, payload);
 }
 
 /**
  * \brief Wraps \p inner in the usual moov container nesting.
  */
-vector<unsigned char> moov_with(const vector<unsigned char>& inner) {
-	return box(array{ 'm', 'o', 'o', 'v' },
-		box(array{ 't', 'r', 'a', 'k' },
-			box(array{ 'm', 'd', 'i', 'a' },
-				box(array{ 'm', 'i', 'n', 'f' },
-					box(array{ 's', 't', 'b', 'l' }, inner)))));
+std::vector<unsigned char> moov_with(const std::vector<unsigned char>& inner) {
+	return box(std::array{ 'm', 'o', 'o', 'v' },
+		box(std::array{ 't', 'r', 'a', 'k' },
+			box(std::array{ 'm', 'd', 'i', 'a' },
+				box(std::array{ 'm', 'i', 'n', 'f' },
+					box(std::array{ 's', 't', 'b', 'l' }, inner)))));
 }
 
-vector<unsigned char> ftyp() {
-	return box(array{ 'f', 't', 'y', 'p' }, { 'i', 's', 'o', 'm', 0, 0, 0, 0 });
+std::vector<unsigned char> ftyp() {
+	return box(std::array{ 'f', 't', 'y', 'p' }, { 'i', 's', 'o', 'm', 0, 0, 0, 0 });
 }
 
-vector<unsigned char> mdat(size_t payload_size) {
-	return box(array{ 'm', 'd', 'a', 't' }, vector<unsigned char>(payload_size, 0xAB));
+std::vector<unsigned char> mdat(std::size_t payload_size) {
+	return box(std::array{ 'm', 'd', 'a', 't' }, std::vector<unsigned char>(payload_size, 0xAB));
 }
 
 /**
@@ -109,14 +108,14 @@ vector<unsigned char> mdat(size_t payload_size) {
 struct temp_file {
 	fs::path path;
 
-	temp_file(string_view name, const vector<unsigned char>& data)
-		: path{ fs::temp_directory_path() / format("mfoutput-test-{}.mp4", name) } {
-		ofstream output{ path, ios::binary | ios::trunc };
-		output.write(reinterpret_cast<const char*>(data.data()), static_cast<streamsize>(data.size()));
+	temp_file(std::string_view name, const std::vector<unsigned char>& data)
+		: path{ fs::temp_directory_path() / std::format("mfoutput-test-{}.mp4", name) } {
+		std::ofstream output{ path, std::ios::binary | std::ios::trunc };
+		output.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
 	}
 
 	~temp_file() {
-		error_code ec;
+		std::error_code ec;
 		fs::remove(path, ec);
 	}
 
@@ -124,22 +123,22 @@ struct temp_file {
 	temp_file& operator=(const temp_file&) = delete;
 };
 
-vector<unsigned char> read_all(const fs::path& path) {
-	ifstream input{ path, ios::binary };
-	return { istreambuf_iterator<char>{ input }, istreambuf_iterator<char>{} };
+std::vector<unsigned char> read_all(const fs::path& path) {
+	std::ifstream input{ path, std::ios::binary };
+	return { std::istreambuf_iterator<char>{ input }, std::istreambuf_iterator<char>{} };
 }
 
-template<unsigned_integral UInt>
-UInt read_be_at(const vector<unsigned char>& data, size_t offset) {
+template<std::unsigned_integral UInt>
+UInt read_be_at(const std::vector<unsigned char>& data, std::size_t offset) {
 	UInt value{};
-	for (const size_t i : views::iota(0uz, sizeof(UInt))) {
+	for (const std::size_t i : std::views::iota(0uz, sizeof(UInt))) {
 		value = static_cast<UInt>((value << 8) | data.at(offset + i));
 	}
 	return value;
 }
 
-bool type_at(const vector<unsigned char>& data, size_t offset, array<char, 4> type) {
-	return ranges::equal(span{ data }.subspan(offset + 4, 4), type,
+bool type_at(const std::vector<unsigned char>& data, std::size_t offset, std::array<char, 4> type) {
+	return std::ranges::equal(std::span{ data }.subspan(offset + 4, 4), type,
 		[](unsigned char a, char b) { return a == static_cast<unsigned char>(b); });
 }
 
@@ -154,7 +153,7 @@ void check_no_leftovers(const fs::path& path) {
  * \brief Offset of the first stco/co64 entry inside a relocated file
  * whose layout is ftyp, moov, mdat.
  */
-size_t first_entry_offset() {
+std::size_t first_entry_offset() {
 	// ftyp, then the five nested container headers, then the entry
 	// box header, version/flags, and entry count.
 	return ftyp().size() + 5 * 8 + 8 + 8;
@@ -174,14 +173,14 @@ public:
 		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(original.size(), result.size(), L"size preserved");
-		Assert::IsTrue(type_at(result, ftyp().size(), array{ 'm', 'o', 'o', 'v' }),
+		Assert::IsTrue(type_at(result, ftyp().size(), std::array{ 'm', 'o', 'o', 'v' }),
 			L"moov before mdat");
-		Assert::IsTrue(type_at(result, ftyp().size() + moov.size(), array{ 'm', 'd', 'a', 't' }),
+		Assert::IsTrue(type_at(result, ftyp().size() + moov.size(), std::array{ 'm', 'd', 'a', 't' }),
 			L"mdat after moov");
-		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
-			read_be_at<uint32_t>(result, first_entry_offset()), L"first entry shifted");
-		Assert::AreEqual(static_cast<uint32_t>(200 + moov.size()),
-			read_be_at<uint32_t>(result, first_entry_offset() + sizeof(uint32_t)), L"second entry shifted");
+		Assert::AreEqual(static_cast<std::uint32_t>(100 + moov.size()),
+			read_be_at<std::uint32_t>(result, first_entry_offset()), L"first entry shifted");
+		Assert::AreEqual(static_cast<std::uint32_t>(200 + moov.size()),
+			read_be_at<std::uint32_t>(result, first_entry_offset() + sizeof(std::uint32_t)), L"second entry shifted");
 		check_no_leftovers(file.path);
 	}
 
@@ -193,7 +192,7 @@ public:
 		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(0x1'0000'0000ULL + moov.size(),
-			read_be_at<uint64_t>(result, first_entry_offset()), L"entry shifted");
+			read_be_at<std::uint64_t>(result, first_entry_offset()), L"entry shifted");
 		check_no_leftovers(file.path);
 	}
 
@@ -206,11 +205,11 @@ public:
 	}
 
 	TEST_METHOD(LargeSizeMoov) {
-		const auto inner{ box(array{ 't', 'r', 'a', 'k' },
-			box(array{ 'm', 'd', 'i', 'a' },
-				box(array{ 'm', 'i', 'n', 'f' },
-					box(array{ 's', 't', 'b', 'l' }, chunk_offsets(false, { 100 })))) ) };
-		const auto moov{ large_box(array{ 'm', 'o', 'o', 'v' }, inner) };
+		const auto inner{ box(std::array{ 't', 'r', 'a', 'k' },
+			box(std::array{ 'm', 'd', 'i', 'a' },
+				box(std::array{ 'm', 'i', 'n', 'f' },
+					box(std::array{ 's', 't', 'b', 'l' }, chunk_offsets(false, { 100 })))) ) };
+		const auto moov{ large_box(std::array{ 'm', 'o', 'o', 'v' }, inner) };
 		const auto original{ concat({ ftyp(), mdat(64), moov }) };
 		const temp_file file{ "largesize", original };
 
@@ -218,24 +217,24 @@ public:
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(original.size(), result.size(), L"size preserved");
 		// The 64-bit header makes the entry sit 8 bytes later than usual.
-		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
-			read_be_at<uint32_t>(result, first_entry_offset() + 8), L"entry shifted");
+		Assert::AreEqual(static_cast<std::uint32_t>(100 + moov.size()),
+			read_be_at<std::uint32_t>(result, first_entry_offset() + 8), L"entry shifted");
 	}
 
 	TEST_METHOD(OpenEndedMoov) {
-		const auto inner{ box(array{ 't', 'r', 'a', 'k' },
-			box(array{ 'm', 'd', 'i', 'a' },
-				box(array{ 'm', 'i', 'n', 'f' },
-					box(array{ 's', 't', 'b', 'l' }, chunk_offsets(false, { 100 })))) ) };
-		const auto moov{ open_box(array{ 'm', 'o', 'o', 'v' }, inner) };
+		const auto inner{ box(std::array{ 't', 'r', 'a', 'k' },
+			box(std::array{ 'm', 'd', 'i', 'a' },
+				box(std::array{ 'm', 'i', 'n', 'f' },
+					box(std::array{ 's', 't', 'b', 'l' }, chunk_offsets(false, { 100 })))) ) };
+		const auto moov{ open_box(std::array{ 'm', 'o', 'o', 'v' }, inner) };
 		const auto original{ concat({ ftyp(), mdat(64), moov }) };
 		const temp_file file{ "openended", original };
 
 		Assert::IsTrue(mfop::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		const auto result{ read_all(file.path) };
 		Assert::AreEqual(original.size(), result.size(), L"size preserved");
-		Assert::AreEqual(static_cast<uint32_t>(100 + moov.size()),
-			read_be_at<uint32_t>(result, first_entry_offset()), L"entry shifted");
+		Assert::AreEqual(static_cast<std::uint32_t>(100 + moov.size()),
+			read_be_at<std::uint32_t>(result, first_entry_offset()), L"entry shifted");
 	}
 
 	TEST_METHOD(MissingBoxes) {
@@ -259,7 +258,7 @@ public:
 	TEST_METHOD(StcoOverflow) {
 		const auto original{ concat({
 			ftyp(), mdat(64),
-			moov_with(chunk_offsets(false, { numeric_limits<uint32_t>::max() - 4 }))
+			moov_with(chunk_offsets(false, { std::numeric_limits<std::uint32_t>::max() - 4 }))
 		}) };
 		const temp_file file{ "overflow", original };
 
@@ -269,13 +268,13 @@ public:
 	}
 
 	TEST_METHOD(MalformedEntryCount) {
-		vector<unsigned char> payload;
-		append_be<uint32_t>(payload, 0);
-		append_be<uint32_t>(payload, 100); // claims far more entries than fit
-		append_be<uint32_t>(payload, 100);
+		std::vector<unsigned char> payload;
+		append_be<std::uint32_t>(payload, 0);
+		append_be<std::uint32_t>(payload, 100); // claims far more entries than fit
+		append_be<std::uint32_t>(payload, 100);
 		const auto original{ concat({
 			ftyp(), mdat(64),
-			moov_with(box(array{ 's', 't', 'c', 'o' }, payload))
+			moov_with(box(std::array{ 's', 't', 'c', 'o' }, payload))
 		}) };
 		const temp_file file{ "badcount", original };
 
