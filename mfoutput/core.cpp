@@ -59,6 +59,7 @@ using mfoutput::media_types::make_video_output_media_type;
 using mfoutput::media_types::media_stream;
 using mfoutput::media_types::media_stream_set;
 using mfoutput::media_types::mf_time;
+using mfoutput::media_types::sink_writer_target;
 using mfoutput::media_types::video_resolution;
 
 namespace mfoutput {
@@ -272,6 +273,8 @@ struct sample_ring {
  */
 struct output_session {
 	wil::com_ptr<IMFSinkWriter> sink_writer;
+	wil::com_ptr<IMFByteStream> byte_stream;
+	std::filesystem::path temp_path;
 	winrt::com_ptr<sink_writer_callback> callback;
 	media_stream_set streams;
 	sample_ring video_ring{ video_ring_size };
@@ -413,18 +416,25 @@ output_session make_session(
 		output_audio_media_type = make_audio_output_media_type(*streams.audio->input_media_type, configuration.audio_bit_rate, request.is_asf);
 
 	winrt::com_ptr<sink_writer_callback> callback{ winrt::make_self<sink_writer_callback>(logger) };
-	wil::com_ptr<IMFSinkWriter> sink_writer{
+	sink_writer_target target{
 		make_sink_writer(
 			request.savefile.c_str(), configuration.is_accelerated,
 			*callback.as<IMFSinkWriterCallback>(), logger
 		)
 	};
+	wil::com_ptr<IMFSinkWriter> const& sink_writer{ target.sink_writer };
 
-	configure_streams(*sink_writer, configuration.video_quality, configuration.audio_bit_rate, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_asf);
+	configure_streams(*sink_writer, configuration.video_quality, streams, output_video_media_type, output_audio_media_type, output_video_format, request.is_asf);
 
 	THROW_IF_FAILED(sink_writer->BeginWriting());
 
-	return { .sink_writer = std::move(sink_writer), .callback = std::move(callback), .streams = std::move(streams) };
+	return {
+		.sink_writer = std::move(target.sink_writer),
+		.byte_stream = std::move(target.byte_stream),
+		.temp_path = std::move(target.temp_path),
+		.callback = std::move(callback),
+		.streams = std::move(streams)
+	};
 }
 
 bool output_session::write_video(const output_request& request, std::int32_t frame, bool is_accelerated) {
@@ -652,7 +662,7 @@ bool output_file(
 		if (request.is_mp4) {
 			bool relocated{ false };
 			try {
-				relocated = mp4_fast_start::relocate_moov_before_mdat(request.savefile);
+				relocated = mp4_fast_start::relocate_moov_before_mdat(session.temp_path);
 			} catch (...) {
 				logger.warn(&logger, std::format(
 					L"Fast start relocation threw. (0x{:08X})",
@@ -667,6 +677,13 @@ bool output_file(
 				logger.warn(&logger, L"Could not move moov before mdat; the file is not fast-start.");
 			}
 		}
+		session.sink_writer.reset();
+		std::filesystem::copy_file(
+			session.temp_path, request.savefile,
+			std::filesystem::copy_options::overwrite_existing
+		);
+		session.byte_stream.reset();
+		std::filesystem::remove(session.temp_path);
 		return true;
 	} catch (const wil::ResultException& failed) {
 		try {

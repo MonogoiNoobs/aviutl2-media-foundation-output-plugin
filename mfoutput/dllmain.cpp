@@ -91,7 +91,7 @@ bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
  */
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 	wil::DLLMain(instance, reason, reserved);
-	std::setlocale(0, ".UTF8");
+	if (reason == DLL_PROCESS_ATTACH) std::setlocale(0, ".UTF8");
 	return TRUE;
 }
 

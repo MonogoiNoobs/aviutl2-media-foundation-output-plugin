@@ -138,9 +138,20 @@ export {
 	);
 
 	/**
-	 * \brief Creates the sink writer for the output file.
+	 * \brief Sink writer writing to a temporary file, with the byte
+	 * stream that owns it; releasing the byte stream deletes the file.
 	 */
-	wil::com_ptr<IMFSinkWriter> make_sink_writer(
+	struct sink_writer_target {
+		wil::com_ptr<IMFSinkWriter> sink_writer;
+		wil::com_ptr<IMFByteStream> byte_stream;
+		std::filesystem::path temp_path;
+	};
+
+	/**
+	 * \brief Creates the sink writer writing to a temporary file; the
+	 * output name only selects the container type.
+	 */
+	sink_writer_target make_sink_writer(
 		wil::zwstring_view output_name,
 		bool is_accelerated,
 		IMFSinkWriterCallback& callback,
@@ -154,7 +165,6 @@ export {
 	void configure_streams(
 		IMFSinkWriter& sink_writer,
 		std::uint32_t quality,
-		audio_bit_rates output_bit_rate,
 		media_stream_set& streams,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,

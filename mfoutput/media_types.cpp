@@ -292,9 +292,10 @@ wil::com_ptr<IMFAttributes> make_sink_writer_attributes(
 }
 
 /**
- * \brief Creates the sink writer for the output file.
+ * \brief Creates the sink writer writing to a temporary file; the
+ * output name only selects the container type.
  */
-wil::com_ptr<IMFSinkWriter> make_sink_writer(
+sink_writer_target make_sink_writer(
 	wil::zwstring_view output_name,
 	bool is_accelerated,
 	IMFSinkWriterCallback& callback,
@@ -304,17 +305,37 @@ wil::com_ptr<IMFSinkWriter> make_sink_writer(
 		make_sink_writer_attributes(is_accelerated, callback, logger)
 	};
 
+	GUID temp_id{};
+	THROW_IF_FAILED(CoCreateGuid(&temp_id));
+	const std::filesystem::path temp_path{
+		std::filesystem::temp_directory_path()
+		/ std::format(L"MFOutput-{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}.tmp",
+			temp_id.Data1, temp_id.Data2, temp_id.Data3,
+			temp_id.Data4[0], temp_id.Data4[1], temp_id.Data4[2], temp_id.Data4[3],
+			temp_id.Data4[4], temp_id.Data4[5], temp_id.Data4[6], temp_id.Data4[7])
+	};
+
+	wil::com_ptr<IMFByteStream> byte_stream{};
+	THROW_IF_FAILED(MFCreateFile(
+		MF_ACCESSMODE_READWRITE, MF_OPENMODE_FAIL_IF_EXIST, MF_FILEFLAGS_NONE,
+		temp_path.c_str(), std::out_ptr(byte_stream)
+	));
+
 	wil::com_ptr<IMFSinkWriter> sink_writer{};
 	THROW_IF_FAILED(
 		MFCreateSinkWriterFromURL(
 			str_raw_ptr(output_name),
-			nullptr,
+			byte_stream.get(),
 			sink_writer_attributes.get(),
 			std::out_ptr(sink_writer)
 		)
 	);
 
-	return sink_writer;
+	return {
+		.sink_writer = std::move(sink_writer),
+		.byte_stream = std::move(byte_stream),
+		.temp_path = temp_path
+	};
 }
 
 /**
@@ -458,7 +479,7 @@ std::uint32_t configure_audio_input(
  * \brief Adds and configures the video stream.
  * \return The stream index assigned by the sink writer.
  */
-std::uint32_t configure_stream(
+std::uint32_t configure_video_stream(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t quality,
 	IMFMediaType& input_media_type,
@@ -474,9 +495,8 @@ std::uint32_t configure_stream(
  * \brief Adds and configures the audio stream.
  * \return The stream index assigned by the sink writer.
  */
-std::uint32_t configure_stream(
+std::uint32_t configure_audio_stream(
 	IMFSinkWriter& sink_writer,
-	audio_bit_rates,
 	std::uint32_t quality,
 	IMFMediaType& input_media_type,
 	IMFMediaType& output_media_type,
@@ -494,7 +514,6 @@ std::uint32_t configure_stream(
 void configure_streams(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t quality,
-	audio_bit_rates output_bit_rate,
 	media_stream_set& streams,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,
@@ -502,11 +521,11 @@ void configure_streams(
 	bool is_asf
 ) {
 	if (streams.video.has_value() and output_video_media_type.has_value() and output_video_format.has_value()) {
-		streams.video->index = configure_stream(sink_writer, quality, *streams.video->input_media_type, *output_video_media_type.value(), output_video_format.value());
+		streams.video->index = configure_video_stream(sink_writer, quality, *streams.video->input_media_type, *output_video_media_type.value(), output_video_format.value());
 	}
 
 	if (streams.audio.has_value() and output_audio_media_type.has_value()) {
-		streams.audio->index = configure_stream(sink_writer, output_bit_rate, quality, *streams.audio->input_media_type, *output_audio_media_type.value(), is_asf);
+		streams.audio->index = configure_audio_stream(sink_writer, quality, *streams.audio->input_media_type, *output_audio_media_type.value(), is_asf);
 	}
 }
 
