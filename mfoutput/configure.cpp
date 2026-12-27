@@ -158,7 +158,7 @@ output_configuration& edited_configuration(LPARAM param) noexcept {
 }
 
 output_configuration& edited_configuration(gsl::strict_not_null<HWND> dialog) noexcept {
-	return edited_configuration(GetWindowLongPtr(dialog, DWLP_USER));
+	return edited_configuration(GetWindowLongPtrW(dialog, DWLP_USER));
 }
 
 /**
@@ -166,7 +166,7 @@ output_configuration& edited_configuration(gsl::strict_not_null<HWND> dialog) no
  * \return FALSE, leaving focus handling to the dialog manager.
  */
 BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexcept {
-	SetWindowLongPtr(dialog, DWLP_USER, param);
+	SetWindowLongPtrW(dialog, DWLP_USER, param);
 	const output_configuration& edited_configuration_copy{ edited_configuration(param) };
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), L"H.264");
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), L"HEVC");
@@ -263,7 +263,7 @@ void open_dialog(
 	const LPARAM edited_param{ to_dialog_param(edited_configuration_copy) };
 	if (DialogBoxParamW(
 		instance,
-		MAKEINTRESOURCE(IDD_DIALOG1),
+		MAKEINTRESOURCEW(IDD_DIALOG1),
 		window,
 		config_dialog_proc,
 		edited_param
