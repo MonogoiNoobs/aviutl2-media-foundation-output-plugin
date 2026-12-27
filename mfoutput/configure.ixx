@@ -20,18 +20,10 @@ export module mfoutput:configure;
 
 import std;
 
+import mfoutput.media_types;
+
 
 namespace mfoutput::configure {
-/**
- * \brief Audio bit rate choices; the enumerator value is the stored
- * index and the dialog combo-box position.
- */
-enum struct audio_bit_rates {
-	kbps_96,
-	kbps_128,
-	kbps_160,
-	kbps_192
-};
 
 export {
 	/**
@@ -48,14 +40,14 @@ export {
 	/**
 	 * \brief Encoder settings shared by the dialog, persistence, and output.
 	 *
-	 * video_quality is a quality value from 1 to 100. audio_bit_rate is
-	 * an index into the 96/128/160/192 kbps choices, not a bit rate
-	 * itself. is_hevc_preferable selects HEVC over H.264 for MP4.
+	 * video_quality is a quality value from 1 to 100. audio_bit_rate
+	 * selects one of the 96/128/160/192 kbps choices.
+	 * is_hevc_preferable selects HEVC over H.264 for MP4.
 	 * is_accelerated enables the D3D11 hardware transform path.
 	 */
 	struct output_configuration {
 		std::underlying_type<video_quality>::type video_quality{ 70 };
-		std::underlying_type<audio_bit_rate>::type audio_bit_rate{ std::to_underlying(audio_bit_rates::kbps_192) };
+		media_types::audio_bit_rates audio_bit_rate{ media_types::audio_bit_rates::kbps_192 };
 		std::underlying_type<is_hevc_preferable>::type is_hevc_preferable{ false };
 		std::underlying_type<is_accelerated>::type is_accelerated{ false };
 	};

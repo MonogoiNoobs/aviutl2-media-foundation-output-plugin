@@ -44,6 +44,15 @@ namespace mfoutput::media_types {
 
 constexpr std::uint32_t audio_bits_per_sample{ 16 };
 
+/** \brief Nominal video bit rate handed to the encoder, in bits per second. */
+constexpr std::uint32_t nominal_video_bit_rate{ 12'000'000 };
+
+/** \brief Audio bytes per second for the first bit-rate choice. */
+constexpr std::uint32_t audio_bytes_per_second_base{ 12'000 };
+
+/** \brief Audio bytes per second added by each bit-rate step. */
+constexpr std::uint32_t audio_bytes_per_second_step{ 4'000 };
+
 /**
  * \brief Extracts the FourCC from a Media Foundation video format GUID.
  */
@@ -344,7 +353,7 @@ wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType& input_medi
 		[[fallthrough]];
 	default:
 		// This key is always ignored, but necessary.
-		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_AVG_BITRATE, 12000000));
+		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_AVG_BITRATE, nominal_video_bit_rate));
 		break;
 	}
 
@@ -367,11 +376,11 @@ std::uint32_t configure_output(
 
 /**
  * \brief Builds the encoded audio output media type: WMA for ASF,
- * AAC otherwise. \p output_bit_rate indexes the kbps choices.
+ * AAC otherwise. \p output_bit_rate selects the kbps choice.
  */
 wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 	IMFMediaType& input_media_type,
-	std::int32_t output_bit_rate,
+	audio_bit_rates output_bit_rate,
 	bool is_asf
 ) {
 	const wil::com_ptr<IMFMediaType> audio_media_type{ make_media_type() };
@@ -379,7 +388,7 @@ wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
 	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_SUBTYPE, is_asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
 	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2)));
-	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, (3 + output_bit_rate) * 4000));
+	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio_bytes_per_second_base + gsl::narrow<std::uint32_t>(std::to_underlying(output_bit_rate)) * audio_bytes_per_second_step));
 	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)));
 	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
 
@@ -467,7 +476,7 @@ std::uint32_t configure_stream(
  */
 std::uint32_t configure_stream(
 	IMFSinkWriter& sink_writer,
-	std::int32_t,
+	audio_bit_rates,
 	std::uint32_t quality,
 	IMFMediaType& input_media_type,
 	IMFMediaType& output_media_type,
@@ -485,7 +494,7 @@ std::uint32_t configure_stream(
 void configure_streams(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t quality,
-	std::int32_t output_bit_rate,
+	audio_bit_rates output_bit_rate,
 	media_stream_set& streams,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,

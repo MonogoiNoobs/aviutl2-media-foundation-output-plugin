@@ -22,6 +22,8 @@ module mfoutput;
 
 import :configure;
 
+import mfoutput.media_types;
+
 import std;
 
 
@@ -112,7 +114,7 @@ static constexpr std::array setting_descriptors{
 	make_descriptor<video_quality, &output_configuration::video_quality, 1, 100>(),
 	make_descriptor<
 		audio_bit_rate, &output_configuration::audio_bit_rate,
-		std::to_underlying(audio_bit_rates::kbps_96), std::to_underlying(audio_bit_rates::kbps_192)
+		std::to_underlying(media_types::audio_bit_rates::kbps_96), std::to_underlying(media_types::audio_bit_rates::kbps_192)
 	>(),
 	make_descriptor<is_hevc_preferable, &output_configuration::is_hevc_preferable, 0, 1>(),
 	make_descriptor<is_accelerated, &output_configuration::is_accelerated, 0, 1>()
@@ -166,18 +168,18 @@ output_configuration& edited_configuration(gsl::strict_not_null<HWND> dialog) no
 BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexcept {
 	SetWindowLongPtr(dialog, DWLP_USER, param);
 	const output_configuration& edited_configuration_copy{ edited_configuration(param) };
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("H.264"));
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("HEVC"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), L"H.264");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), L"HEVC");
 
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("96"));
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("128"));
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("160"));
-	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), TEXT("192"));
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), L"96");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), L"128");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), L"160");
+	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO1), L"192");
 
 	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), edited_configuration_copy.is_hevc_preferable);
 
 	SetDlgItemInt(dialog, IDC_EDIT1, edited_configuration_copy.video_quality, FALSE);
-	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), edited_configuration_copy.audio_bit_rate);
+	ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), std::to_underlying(edited_configuration_copy.audio_bit_rate));
 
 	Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), edited_configuration_copy.is_accelerated);
 
@@ -195,10 +197,10 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 	output_configuration& edited_configuration_copy{ edited_configuration(dialog) };
 	switch (id) {
 	case IDNO:
-		if (MessageBox(dialog, TEXT("全ての設定を初期化しますか？"), TEXT("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
+		if (MessageBoxW(dialog, L"全ての設定を初期化しますか？", L"設定値のリセット", MB_YESNO bitor MB_ICONWARNING) == IDYES) {
 			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO2), default_configuration.is_hevc_preferable);
 			SetDlgItemInt(dialog, IDC_EDIT1, default_configuration.video_quality, FALSE);
-			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), default_configuration.audio_bit_rate);
+			ComboBox_SetCurSel(GetDlgItem(dialog, IDC_COMBO1), std::to_underlying(default_configuration.audio_bit_rate));
 			Button_SetCheck(GetDlgItem(dialog, IDC_CHECK1), default_configuration.is_accelerated);
 		}
 		break;
@@ -206,11 +208,11 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 		edited_configuration_copy.is_hevc_preferable = ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO2)) == 1;
 		edited_configuration_copy.video_quality = std::clamp(GetDlgItemInt(dialog, IDC_EDIT1, nullptr, FALSE), 1u, 100u);
 
-		edited_configuration_copy.audio_bit_rate = std::clamp(
+		edited_configuration_copy.audio_bit_rate = static_cast<media_types::audio_bit_rates>(std::clamp(
 			ComboBox_GetCurSel(GetDlgItem(dialog, IDC_COMBO1)),
-			std::to_underlying(audio_bit_rates::kbps_96),
-			std::to_underlying(audio_bit_rates::kbps_192)
-		);
+			std::to_underlying(media_types::audio_bit_rates::kbps_96),
+			std::to_underlying(media_types::audio_bit_rates::kbps_192)
+		));
 		edited_configuration_copy.is_accelerated = Button_GetCheck(GetDlgItem(dialog, IDC_CHECK1)) == BST_CHECKED;
 		[[fallthrough]];
 	case IDCANCEL:
@@ -259,7 +261,7 @@ void open_dialog(
 ) {
 	output_configuration edited_configuration_copy{ config };
 	const LPARAM edited_param{ to_dialog_param(edited_configuration_copy) };
-	if (DialogBoxParam(
+	if (DialogBoxParamW(
 		instance,
 		MAKEINTRESOURCE(IDD_DIALOG1),
 		window,

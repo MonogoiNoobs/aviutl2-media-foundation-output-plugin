@@ -32,6 +32,17 @@ namespace mfoutput::media_types {
 
 export {
 	/**
+	 * \brief Audio bit rate choices; the enumerator value is the stored
+	 * index and the dialog combo-box position.
+	 */
+	enum struct audio_bit_rates {
+		kbps_96,
+		kbps_128,
+		kbps_160,
+		kbps_192
+	};
+
+	/**
 	 * \brief Video frame size in pixels.
 	 */
 	struct video_resolution {
@@ -118,11 +129,11 @@ export {
 
 	/**
 	 * \brief Builds the encoded audio output media type: WMA for ASF,
-	 * AAC otherwise. \p output_bit_rate indexes the kbps choices.
+	 * AAC otherwise. \p output_bit_rate selects the kbps choice.
 	 */
 	wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 		IMFMediaType& input_media_type,
-		std::int32_t output_bit_rate,
+		audio_bit_rates output_bit_rate,
 		bool is_asf
 	);
 
@@ -143,7 +154,7 @@ export {
 	void configure_streams(
 		IMFSinkWriter& sink_writer,
 		std::uint32_t quality,
-		std::int32_t output_bit_rate,
+		audio_bit_rates output_bit_rate,
 		media_stream_set& streams,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,

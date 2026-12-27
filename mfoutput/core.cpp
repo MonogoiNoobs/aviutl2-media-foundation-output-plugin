@@ -65,6 +65,25 @@ namespace mfoutput {
 
 namespace {
 
+/** \brief Reusable video samples kept in flight. */
+constexpr std::size_t video_ring_size{ 64 };
+
+/** \brief Reusable audio samples kept in flight. */
+constexpr std::size_t audio_ring_size{ 8 };
+
+/** \brief Host video frames buffered ahead of the encoder. */
+constexpr int video_buffer_frames{ 8 };
+
+/** \brief Host audio seconds buffered ahead of the encoder. */
+constexpr int audio_buffer_seconds{ 8 };
+
+/** \brief How often a full sample ring re-checks for a free slot. */
+constexpr std::chrono::milliseconds slot_poll_interval{ 1 };
+
+/** \brief Media Foundation time units per second. */
+constexpr std::int64_t mf_time_units_per_second{ 10'000'000 };
+
+
 /**
  * \brief The output request, with OUTPUT_INFO interpreted once.
  *
@@ -231,7 +250,7 @@ struct sample_ring {
 				if (std::cmp_greater(stats.qwNumSamplesProcessed, slot.ordinal))
 					break;
 				if (request.is_aborted()) return {};
-				std::this_thread::sleep_for(std::chrono::milliseconds{ 1 });
+				std::this_thread::sleep_for(slot_poll_interval);
 			}
 		} else {
 			wil::com_ptr<IMFSample> sample{};
@@ -255,8 +274,8 @@ struct output_session {
 	wil::com_ptr<IMFSinkWriter> sink_writer;
 	winrt::com_ptr<sink_writer_callback> callback;
 	media_stream_set streams;
-	sample_ring video_ring{ 64 };
-	sample_ring audio_ring{ 8 };
+	sample_ring video_ring{ video_ring_size };
+	sample_ring audio_ring{ audio_ring_size };
 	std::int64_t audio_submitted{};
 	mf_time video_duration{};
 
@@ -469,8 +488,8 @@ bool output_session::write_audio(
 		).data());
 	}
 
-	const mf_time sample_duration{ 10'000'000LL * gsl::narrow<std::int64_t>(actual_samples) / request.audio_rate };
-	const mf_time sample_time{ 10'000'000LL * sample_index / request.audio_rate };
+	const mf_time sample_duration{ mf_time_units_per_second * gsl::narrow<std::int64_t>(actual_samples) / request.audio_rate };
+	const mf_time sample_time{ mf_time_units_per_second * sample_index / request.audio_rate };
 
 	const std::uint32_t buffer_size{ gsl::narrow<std::uint32_t>(
 		request.audio_rate * get_pcm_block_alignment(request.audio_channels)
@@ -479,7 +498,7 @@ bool output_session::write_audio(
 		*sink_writer, audio_stream.index, request, audio_submitted,
 		[&] {
 			return make_media_buffer(
-				*audio_stream.input_media_type, mf_time{ 10'000'000 }, buffer_size
+				*audio_stream.input_media_type, mf_time{ mf_time_units_per_second }, buffer_size
 			);
 		}
 	) };
@@ -548,7 +567,7 @@ void log_configuration(const configure::output_configuration& configuration, LOG
 		L"MP4 video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
 		configuration.is_hevc_preferable ? L"HEVC" : L"H.264",
 		configuration.video_quality,
-		(1 << 5) * (3 + configuration.audio_bit_rate),
+		(1 << 5) * (3 + std::to_underlying(configuration.audio_bit_rate)),
 		configuration.is_accelerated
 	).data());
 }
@@ -577,7 +596,7 @@ bool output_file(
 
 		log_configuration(configuration, logger);
 
-		request.set_buffer_size(8, 8);
+		request.set_buffer_size(video_buffer_frames, audio_buffer_seconds);
 
 		if (session.streams.video.has_value()) {
 			session.video_duration = get_average_time_per_frame(*session.streams.video->input_media_type);
@@ -607,7 +626,7 @@ bool output_file(
 				if (not session.streams.audio.has_value() or sample >= request.audio_sample_count) return true;
 				if (not session.streams.video.has_value() or frame >= request.frame_count) return false;
 				const mf_time video_time{ session.video_duration * frame };
-				const mf_time audio_time{ 10'000'000LL * sample / request.audio_rate };
+				const mf_time audio_time{ mf_time_units_per_second * sample / request.audio_rate };
 				return video_time <= audio_time;
 			}() };
 

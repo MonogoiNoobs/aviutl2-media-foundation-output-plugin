@@ -2,11 +2,6 @@
 //
 #include "resource.h"
 
-// Generated Help ID header file
-#define APSTUDIO_HIDDEN_SYMBOLS
-#include "resource.hm"
-#undef APSTUDIO_HIDDEN_SYMBOLS
-
 #define APSTUDIO_READONLY_SYMBOLS
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -40,7 +35,7 @@ BEGIN
     CONTROL         "音声ビットレート (kbps):",IDC_STATIC,"Static",SS_SIMPLE | WS_GROUP,6,24,78,8
     CONTROL         "ハードウェア アクセラレーション",IDC_CHECK1,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,6,60,102,10
     COMBOBOX        IDC_COMBO1,106,24,36,18,CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    EDITTEXT        IDC_EDIT1,106,6,36,12,ES_AUTOHSCROLL | ES_NUMBER,0,HIDC_EDIT1
+    EDITTEXT        IDC_EDIT1,106,6,36,12,ES_AUTOHSCROLL | ES_NUMBER
     LTEXT           "MP4 映像形式:",IDC_STATIC,6,42,90,12
     COMBOBOX        IDC_COMBO2,106,42,36,12,CBS_DROPDOWNLIST | WS_TABSTOP
 END
