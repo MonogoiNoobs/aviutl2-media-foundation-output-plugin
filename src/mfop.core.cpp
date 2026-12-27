@@ -14,7 +14,6 @@ module;
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
-#include <gsl/dyn_array>
 #include <gsl/gsl>
 
 #include <aviutl2_sdk/logger2.h>
@@ -200,11 +199,13 @@ struct sink_writer_callback
  * empty audio chunk cannot stall the reuse gate.
  */
 struct sample_ring {
-	gsl::dyn_array<wil::com_ptr<IMFSample>> samples;
-	gsl::dyn_array<int64_t> ordinals;
+	struct ring_slot {
+		wil::com_ptr<IMFSample> sample;
+		int64_t ordinal{ -1 };
+	};
+	gsl::dyn_array<ring_slot> slots;
 
-	explicit sample_ring(size_t ring_size)
-		: samples(ring_size), ordinals(ring_size, -1) {}
+	explicit sample_ring(size_t ring_size): slots(ring_size) {}
 
 	/**
 	 * \brief Acquires the reusable sample for \p ordinal, creating
@@ -220,14 +221,15 @@ struct sample_ring {
 			const output_request& request, int64_t ordinal,
 			MakeBuffer&& make_buffer
 		) {
-		const size_t slot{ gsl::narrow<size_t>(ordinal) % samples.size() };
-		if (gsl::at(samples, slot)) {
+		const size_t slot_index{ gsl::narrow<size_t>(ordinal) % slots.size() };
+		ring_slot& slot{ gsl::at(slots, slot_index) };
+		if (slot.sample) {
 			while (true) {
 				MF_SINK_WRITER_STATISTICS stats{
 					.cb = gsl::narrow<DWORD>(sizeof(stats))
 				};
 				THROW_IF_FAILED(sink_writer.GetStatistics(stream_index, &stats));
-				if (cmp_greater(stats.qwNumSamplesProcessed, gsl::at(ordinals, slot)))
+				if (cmp_greater(stats.qwNumSamplesProcessed, slot.ordinal))
 					break;
 				if (request.is_aborted()) return {};
 				this_thread::sleep_for(1ms);
@@ -236,10 +238,10 @@ struct sample_ring {
 			wil::com_ptr<IMFSample> sample{};
 			THROW_IF_FAILED(MFCreateSample(out_ptr(sample)));
 			THROW_IF_FAILED(sample->AddBuffer(make_buffer().get()));
-			gsl::at(samples, slot) = move(sample);
+			slot.sample = move(sample);
 		}
-		gsl::at(ordinals, slot) = ordinal;
-		return gsl::at(samples, slot);
+		slot.ordinal = ordinal;
+		return slot.sample;
 	}
 };
 
@@ -323,6 +325,13 @@ output_request::output_request(const OUTPUT_INFO& info):
 
 	if (is_audio_extension and not has_audio)
 		throw invalid_argument{ "You've just tried to output audio WITHOUT audio!" };
+
+	if (has_audio and not is_asf) {
+		if (audio_rate != 44100 and audio_rate != 48000)
+			throw invalid_argument{ "AAC supports only 44100 or 48000 Hz audio" };
+		if (audio_channels != 1 and audio_channels != 2 and audio_channels != 6)
+			throw invalid_argument{ "AAC supports only 1, 2, or 6 audio channels" };
+	}
 }
 
 /**

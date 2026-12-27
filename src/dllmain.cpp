@@ -32,10 +32,18 @@ LOG_HANDLE* aviutl_logger;
 /**
  * \brief Shared configuration owned here; the plugin callbacks carry
  * no user data, so the state lives in static storage at the entry
- * point. config_loaded stays false until a project load fills it.
+ * point. The optional stays empty until a project load fills it.
  */
-constinit configure::output_configuration config{};
-bool config_loaded{};
+optional<configure::output_configuration> config{};
+
+/**
+ * \brief Returns the shared configuration, creating the default
+ * one when no project load has filled it yet.
+ */
+configure::output_configuration& ensure_config() noexcept {
+	if (not config.has_value()) config.emplace();
+	return *config;
+}
 
 /**
  * \brief OUTPUT_PLUGIN_TABLE output callback; rejects null state and
@@ -44,8 +52,8 @@ bool config_loaded{};
 [[gsl::suppress("f.23", justification: "Required by OUTPUT_INFO")]]
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool output(OUTPUT_INFO* oip) noexcept {
-	if (oip == nullptr or not config_loaded or aviutl_logger == nullptr) return false;
-	return output_file(*oip, config, *aviutl_logger);
+	if (oip == nullptr or not config.has_value() or aviutl_logger == nullptr) return false;
+	return output_file(*oip, *config, *aviutl_logger);
 }
 
 /**
@@ -53,7 +61,7 @@ bool output(OUTPUT_INFO* oip) noexcept {
  */
 bool open_configuration_dialog(HWND window, HINSTANCE instance) {
 	if (window == nullptr or instance == nullptr) return false;
-	configure::open_dialog(config, gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
+	configure::open_dialog(ensure_config(), gsl::strict_not_null{ window }, gsl::strict_not_null{ instance });
 	return true;
 }
 
@@ -64,8 +72,7 @@ bool open_configuration_dialog(HWND window, HINSTANCE instance) {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
-	configure::load(config, *project_file);
-	config_loaded = true;
+	configure::load(config.emplace(), *project_file);
 	return true;
 }
 
@@ -76,7 +83,7 @@ bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
-	return configure::store(config, *project_file);
+	return configure::store(ensure_config(), *project_file);
 }
 
 }

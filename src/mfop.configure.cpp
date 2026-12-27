@@ -145,13 +145,31 @@ bool store(const output_configuration& config, const PROJECT_FILE& project_file)
 namespace {
 
 /**
+ * \brief Carries the edited configuration through DialogBoxParam
+ * and DWLP_USER, which transport it as an integer. These two
+ * helpers are the only places that reinterpret the pointer.
+ */
+intptr_t to_dialog_param(output_configuration& edited) noexcept {
+	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
+	return reinterpret_cast<intptr_t>(&edited);
+}
+
+output_configuration& edited_configuration(intptr_t param) noexcept {
+	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
+	return *reinterpret_cast<output_configuration*>(param);
+}
+
+output_configuration& edited_configuration(gsl::strict_not_null<HWND> dialog) noexcept {
+	return edited_configuration(GetWindowLongPtr(dialog, DWLP_USER));
+}
+
+/**
  * \brief Fills the dialog controls from the edited copy.
  * \return False, leaving focus handling to the dialog manager.
  */
 bool on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t param) noexcept {
 	SetWindowLongPtr(dialog, DWLP_USER, param);
-	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
-	const output_configuration& edited{ *reinterpret_cast<output_configuration*>(param) };
+	const output_configuration& edited{ edited_configuration(param) };
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("H.264"));
 	ComboBox_AddString(GetDlgItem(dialog, IDC_COMBO2), TEXT("HEVC"));
 
@@ -178,10 +196,7 @@ bool on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, intptr_t param) noe
  * controls only.
  */
 void on_command(gsl::strict_not_null<HWND> dialog, int32_t id, HWND, uint32_t) noexcept {
-	[[gsl::suppress("type.1", justification: "DWLP_USER carries the pointer as an integer")]]
-	output_configuration& edited{
-		*reinterpret_cast<output_configuration*>(GetWindowLongPtr(dialog, DWLP_USER))
-	};
+	output_configuration& edited{ edited_configuration(dialog) };
 	switch (id) {
 	case IDNO:
 		if (MessageBox(dialog, TEXT("全ての設定を初期化しますか？"), TEXT("設定値のリセット"), MB_YESNO bitor MB_ICONWARNING) == IDYES) {
@@ -240,8 +255,7 @@ void open_dialog(
 	gsl::strict_not_null<HINSTANCE> instance
 ) {
 	output_configuration edited{ config };
-	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
-	const intptr_t edited_param{ reinterpret_cast<intptr_t>(&edited) };
+	const intptr_t edited_param{ to_dialog_param(edited) };
 	if (DialogBoxParam(
 		instance,
 		MAKEINTRESOURCE(IDD_DIALOG1),
