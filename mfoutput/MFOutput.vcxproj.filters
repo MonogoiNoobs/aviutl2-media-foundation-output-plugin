@@ -64,8 +64,5 @@
     <ResourceCompile Include="Resource.rc">
       <Filter>リソース ファイル</Filter>
     </ResourceCompile>
-    <None Include="additional.manifest">
-      <Filter>リソース ファイル</Filter>
-    </None>
   </ItemGroup>
 </Project>
