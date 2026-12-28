@@ -33,10 +33,18 @@ LOG_HANDLE* aviutl_logger{ nullptr };
  * no user data, so the state lives in static storage at the entry
  * point. The optional stays empty until a project load fills it.
  * Every access is under config_srwlock, and callers work on a copy,
- * so the host may call the callbacks concurrently.
+ * so the host may call the callbacks concurrently. The lock is
+ * always taken exclusively; an SRWLOCK is used instead of
+ * std::mutex so that locking cannot throw, which keeps
+ * snapshot_config noexcept.
  */
 std::optional<mfoutput::configure::output_configuration> config{};
 wil::srwlock config_srwlock;
+
+// snapshot_config is noexcept, so creating and copying the
+// configuration must not throw either.
+static_assert(std::is_nothrow_default_constructible_v<mfoutput::configure::output_configuration>);
+static_assert(std::is_nothrow_copy_constructible_v<mfoutput::configure::output_configuration>);
 
 /**
  * \brief A copy of the shared configuration, creating the default

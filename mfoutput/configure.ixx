@@ -10,7 +10,7 @@ module;
 
 #include <Windows.h>
 
-#include <gsl/gsl>
+#include <gsl/pointers>
 
 #include <aviutl2_sdk/plugin2.h>
 
