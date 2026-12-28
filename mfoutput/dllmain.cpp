@@ -13,6 +13,8 @@
 
 #include <wil/result_macros.h>
 
+#include <winrt/base.h>
+
 #include <gsl/gsl>
 
 import std;
@@ -46,6 +48,38 @@ mfoutput::configure::output_configuration snapshot_config() {
 }
 
 /**
+ * \brief Logs the exception being handled at a plugin entry point,
+ * naming the \p operation that failed. Call only from a catch
+ * block. WIL failures keep their error code and throw location,
+ * standard exceptions keep their message, and anything else is
+ * reported without a code rather than converted. Logging itself
+ * never throws out of here, and a missing logger stays silent.
+ */
+void log_caught_exception(std::wstring_view operation) noexcept {
+	LOG_HANDLE* const logger{ aviutl_logger };
+	if (logger == nullptr) return;
+	try {
+		throw;
+	} catch (const wil::ResultException& failed) {
+		try {
+			std::array<wchar_t, 2048> message{};
+			wil::GetFailureLogString(message.data(), message.size(), failed.GetFailureInfo());
+			logger->error(logger, std::format(L"{} failed. {}", operation, message.data()).data());
+		} catch (...) {}
+	} catch (const std::exception& failed) {
+		try {
+			logger->error(
+				logger, std::format(L"{} failed. {}", operation, winrt::to_hstring(failed.what())).data()
+			);
+		} catch (...) {}
+	} catch (...) {
+		try {
+			logger->error(logger, std::format(L"{} failed with an unexpected error.", operation).data());
+		} catch (...) {}
+	}
+}
+
+/**
  * \brief OUTPUT_PLUGIN_TABLE output callback; rejects null state and
  * forwards to mfoutput::output_file.
  */
@@ -55,6 +89,9 @@ bool output(OUTPUT_INFO* output_info) noexcept {
 	try {
 		return mfoutput::output_file(*output_info, snapshot_config(), *aviutl_logger);
 	} catch (...) {
+		// output_file logs its own failures and does not throw, so
+		// only snapshot_config can land here.
+		log_caught_exception(L"Output");
 		return false;
 	}
 }
@@ -72,6 +109,7 @@ bool open_configuration_dialog(HWND window, HINSTANCE instance) noexcept {
 		}
 		return true;
 	} catch (...) {
+		log_caught_exception(L"Configuration dialog");
 		return false;
 	}
 }
@@ -89,6 +127,7 @@ bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 		config = loaded;
 		return true;
 	} catch (...) {
+		log_caught_exception(L"Loading project configuration");
 		return false;
 	}
 }
@@ -103,6 +142,7 @@ bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 		mfoutput::configure::store(snapshot_config(), *project_file);
 		return true;
 	} catch (...) {
+		log_caught_exception(L"Storing project configuration");
 		return false;
 	}
 }
