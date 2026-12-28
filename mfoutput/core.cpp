@@ -22,6 +22,7 @@ module;
 #include <wil/stl.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
+#include <wil/win32_helpers.h>
 
 #include <winrt/base.h>
 
@@ -406,25 +407,22 @@ struct output_session {
 };
 
 /**
- * \brief Returns the upper-cased extension of \p path, dot included,
- * so format decisions compare against one spelling.
+ * \brief Whether \p extension matches \p expected, dot included,
+ * ignoring case: an extension is a file-name identifier, so the
+ * comparison is ordinal rather than locale-sensitive.
  */
-std::filesystem::path get_upper_extension(const std::filesystem::path& path) {
-	std::wstring extension{ path.extension().wstring() };
-	std::ranges::transform(extension, extension.begin(), [](wchar_t character) {
-		return std::toupper(character, std::locale::classic());
-	});
-	return extension;
+bool extension_equals(const std::filesystem::path& extension, std::wstring_view expected) noexcept {
+	return wil::compare_string_ordinal(extension.native(), expected, true) == 0;
 }
 
 output_request::output_request(const OUTPUT_INFO& info):
 	info{ info },
 	savefile{ checked_savefile(info.savefile ? wil::nonnull_zwstring_view{ info.savefile } : wil::nonnull_zwstring_view{}) },
-	extension{ get_upper_extension(savefile) },
+	extension{ savefile.extension() },
 	has_video{ std::cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_VIDEO, 0) },
 	has_audio{ std::cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_AUDIO, 0) },
-	is_audio_extension{ extension == ".WMA" or extension == ".M4A" },
-	is_asf{ extension == ".WMV" or extension == ".WMA" },
+	is_audio_extension{ extension_equals(extension, L".wma") or extension_equals(extension, L".m4a") },
+	is_asf{ extension_equals(extension, L".wmv") or extension_equals(extension, L".wma") },
 	// An unknown extension is treated as .mp4.
 	is_mp4{ not is_asf },
 	video_resolution{
@@ -789,8 +787,7 @@ bool output_file(
 				staging_path.c_str(), GENERIC_WRITE, 0, nullptr,
 				CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr
 			) };
-			if (not staging_probe)
-				throw std::runtime_error{ "The output location is not writable." };
+			THROW_LAST_ERROR_IF_MSG(not staging_probe, "The output location is not writable.");
 		}
 		auto staging_cleanup{ wil::scope_exit([&] {
 			std::error_code remove_error{};
@@ -925,8 +922,12 @@ bool output_file(
 		return true;
 	} catch (const wil::ResultException& failed) {
 		try {
-			// what() carries the error code and the throw location.
-			logger.error(&logger, winrt::to_hstring(failed.what()).c_str());
+			// The failure log string carries the error code and the
+			// throw location; read it wide instead of through what(),
+			// which converts it to the ANSI code page.
+			std::array<wchar_t, 2048> message{};
+			wil::GetFailureLogString(message.data(), message.size(), failed.GetFailureInfo());
+			logger.error(&logger, message.data());
 		} catch (...) {}
 		return false;
 	} catch (const std::exception& failed) {

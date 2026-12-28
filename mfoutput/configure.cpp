@@ -16,6 +16,8 @@ module;
 
 #include <aviutl2_sdk/plugin2.h>
 
+#include <wil/result_macros.h>
+
 module mfoutput;
 
 import :configure;
@@ -213,7 +215,10 @@ dialog_state& dialog_state_from_dialog(gsl::strict_not_null<HWND> dialog) noexce
 
 void fail_dialog(gsl::strict_not_null<HWND> dialog, dialog_state& state) noexcept {
 	state.failed = true;
-	state.error = GetLastError();
+	const DWORD error{ GetLastError() };
+	// Some control failures do not set the last error; record a
+	// definite failure code so open_dialog can throw it as-is.
+	state.error = error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error;
 	EndDialog(dialog, IDCANCEL);
 }
 
@@ -357,16 +362,8 @@ bool open_dialog(
 		config_dialog_proc,
 		edited_param
 	) };
-	if (dialog_result == -1)
-		throw std::system_error{
-			gsl::narrow_cast<int>(GetLastError()), std::system_category(),
-			"Configuration dialog could not be shown"
-		};
-	if (state.failed)
-		throw std::system_error{
-			gsl::narrow_cast<int>(state.error), std::system_category(),
-			"Configuration dialog control failure"
-		};
+	THROW_LAST_ERROR_IF_MSG(dialog_result == -1, "Configuration dialog could not be shown");
+	THROW_WIN32_IF_MSG(state.error, state.failed, "Configuration dialog control failure");
 	if (dialog_result != IDOK)
 		return false;
 	config = state.edited_configuration_copy;

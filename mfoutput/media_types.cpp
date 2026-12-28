@@ -21,6 +21,7 @@ module;
 
 #include <wil/com.h>
 #include <wil/resource.h>
+#include <wil/result_macros.h>
 #include <wil/stl.h>
 
 #include <winrt/base.h>
@@ -108,7 +109,7 @@ wil::com_ptr<ID3D11Device> make_d3d11_device() {
 		D3D_FEATURE_LEVEL_9_1
 	};
 
-	THROW_IF_FAILED(D3D11CreateDevice(
+	THROW_IF_FAILED_MSG(D3D11CreateDevice(
 		nullptr,
 		D3D_DRIVER_TYPE_HARDWARE,
 		nullptr,
@@ -119,7 +120,7 @@ wil::com_ptr<ID3D11Device> make_d3d11_device() {
 		std::out_ptr(device),
 		nullptr,
 		nullptr
-	));
+	), "Direct3D 11 hardware device could not be created");
 
 	return device;
 }
@@ -133,8 +134,14 @@ wil::com_ptr<IMFDXGIDeviceManager> make_d3d_manager(ID3D11Device& d3d11_device, 
 	wil::com_ptr<IMFDXGIDeviceManager> dxgi_device_manager{};
 
 	std::uint32_t reset_token{};
-	THROW_IF_FAILED(MFCreateDXGIDeviceManager(&reset_token, std::out_ptr(dxgi_device_manager)));
-	THROW_IF_FAILED(dxgi_device_manager->ResetDevice(&d3d11_device, reset_token));
+	THROW_IF_FAILED_MSG(
+		MFCreateDXGIDeviceManager(&reset_token, std::out_ptr(dxgi_device_manager)),
+		"DXGI device manager could not be created"
+	);
+	THROW_IF_FAILED_MSG(
+		dxgi_device_manager->ResetDevice(&d3d11_device, reset_token),
+		"Direct3D 11 device could not be bound to the DXGI device manager"
+	);
 
 	return dxgi_device_manager;
 }
@@ -346,13 +353,14 @@ sink_writer_target make_sink_writer(
 		std::error_code ignored{};
 		std::filesystem::remove(temp_path, ignored);
 	}) };
-	THROW_IF_FAILED(
+	THROW_IF_FAILED_MSG(
 		MFCreateSinkWriterFromURL(
 			str_raw_ptr(output_name),
 			byte_stream.get(),
 			sink_writer_attributes.get(),
 			std::out_ptr(sink_writer)
-		)
+		),
+		"Sink writer could not be created for the output file"
 	);
 
 	temp_cleanup.release();
