@@ -284,6 +284,36 @@ public:
 		});
 	}
 
+	TEST_METHOD(DeinterleaveRejectsBadArguments) {
+		std::array<unsigned char, 16> src{};
+		std::array<unsigned char, 8> dest{};
+		Assert::ExpectException<std::invalid_argument>([&] {
+			deinterleave_row(
+				gsl::make_strict_not_null<const unsigned char* __restrict>(src.data()),
+				gsl::make_strict_not_null<unsigned char* __restrict>(dest.data()), 0, 0);
+		});
+		Assert::ExpectException<std::invalid_argument>([&] {
+			deinterleave_row(
+				gsl::make_strict_not_null<const unsigned char* __restrict>(src.data()),
+				gsl::make_strict_not_null<unsigned char* __restrict>(dest.data()), 4, 2);
+		});
+		Assert::ExpectException<std::invalid_argument>([&] {
+			deinterleave_row(
+				gsl::make_strict_not_null<const unsigned char* __restrict>(src.data()),
+				gsl::make_strict_not_null<unsigned char* __restrict>(src.data() + 1), 4, 0);
+		});
+	}
+
+	TEST_METHOD(CopyFrameZeroSize) {
+		const wil::com_ptr<fake_2d_buffer> buffer{ make_fake_buffer(64, 8) };
+		Assert::ExpectException<std::invalid_argument>([&] {
+			copy_frame(frame_size{ 0, 4 }, *buffer, byte_span{}, pixel_format::yuy2);
+		});
+		Assert::ExpectException<std::invalid_argument>([&] {
+			copy_frame(frame_size{ 4, 0 }, *buffer, byte_span{}, pixel_format::nv12);
+		});
+	}
+
 };
 
 } // namespace MFOutputTests

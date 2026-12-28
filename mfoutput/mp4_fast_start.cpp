@@ -75,7 +75,7 @@ constexpr void write_be(gsl::span<unsigned char, sizeof(UInt)> bytes_span, UInt 
 std::vector<mp4_box> read_top_level_boxes(std::ifstream& input, std::uint64_t file_size) {
 	std::vector<mp4_box> boxes;
 	std::uint64_t offset{ 0 };
-	while (offset + 8 <= file_size) {
+	while (file_size - offset >= 8) {
 		std::array<unsigned char, 16> header{};
 		input.seekg(gsl::narrow<std::streamoff>(offset));
 		[[gsl::suppress("type.1", justification: "istream reads into a char buffer; the header bytes are parsed as unsigned char")]]
@@ -95,7 +95,7 @@ std::vector<mp4_box> read_top_level_boxes(std::ifstream& input, std::uint64_t fi
 		if (extends_to_end) {
 			size = file_size - offset;
 		}
-		if (size < header_size or offset + size > file_size) break;
+		if (size < header_size or size > file_size - offset) break;
 
 		mp4_box box{ offset, size, {}, extends_to_end };
 		std::ranges::copy_n(header.begin() + 4, 4, box.type.begin());
@@ -112,7 +112,10 @@ std::vector<mp4_box> read_top_level_boxes(std::ifstream& input, std::uint64_t fi
  * partly modified; the caller discards it.
  * \return False on a malformed box or a 32-bit offset overflow.
  */
-bool adjust_chunk_offsets(gsl::span<unsigned char> box, std::uint64_t delta, std::uint64_t file_size) {
+bool adjust_chunk_offsets(gsl::span<unsigned char> box, std::uint64_t delta, std::uint64_t file_size, std::size_t depth = 0) {
+	// Legitimate nesting is moov/trak/mdia/minf/stbl; cap recursion
+	// so a crafted file cannot exhaust the stack.
+	if (depth > 32) return false;
 	static constexpr std::array container_types{
 		std::array{ 'm', 'o', 'o', 'v' },
 		std::array{ 't', 'r', 'a', 'k' },
@@ -122,30 +125,30 @@ bool adjust_chunk_offsets(gsl::span<unsigned char> box, std::uint64_t delta, std
 	};
 
 	std::size_t offset{ 0 };
-	while (offset + 8 <= box.size()) {
+	while (box.size() - offset >= 8) {
 		const std::uint32_t size32{ read_be<std::uint32_t>(box.subspan(offset).first<sizeof(std::uint32_t)>()) };
 		std::uint64_t size{ size32 };
 		std::size_t header_size{ 8uz };
 		if (size32 == 1) {
-			if (offset + 16 > box.size()) return false;
+			if (box.size() - offset < 16) return false;
 			size = read_be<std::uint64_t>(box.subspan(offset + 8).first<sizeof(std::uint64_t)>());
 			header_size = 16;
 		} else if (size32 == 0) {
 			size = box.size() - offset;
 		}
-		if (size < header_size or offset + size > box.size()) return false;
+		if (size < header_size or size > box.size() - offset) return false;
 
 		std::array<char, 4> type{};
 		std::ranges::copy_n(box.begin() + offset + 4, 4, type.begin());
 		const gsl::span<unsigned char> payload{ box.subspan(offset + header_size, gsl::narrow<std::size_t>(size) - header_size) };
 
 		if (std::ranges::contains(container_types, type)) {
-			if (not adjust_chunk_offsets(payload, delta, file_size)) return false;
+			if (not adjust_chunk_offsets(payload, delta, file_size, depth + 1)) return false;
 		} else if (type == std::array{ 's', 't', 'c', 'o' } or type == std::array{ 'c', 'o', '6', '4' }) {
 			const std::size_t entry_size{ gsl::at(type, 0) == 's' ? sizeof(std::uint32_t) : sizeof(std::uint64_t) };
 			if (payload.size() < 8) return false;
 			const std::uint32_t entry_count{ read_be<std::uint32_t>(payload.subspan(4).first<sizeof(std::uint32_t)>()) };
-			if (payload.size() < 8 + entry_count * entry_size) return false;
+			if (entry_count > (payload.size() - 8) / entry_size) return false;
 			for (const std::uint32_t entry_index : std::views::iota(0u, entry_count)) {
 				const gsl::span<unsigned char> entry{ payload.subspan(8 + entry_index * entry_size, entry_size) };
 				const std::uint64_t original{
@@ -196,7 +199,36 @@ bool copy_range(std::ifstream& input, std::ofstream& output, std::uint64_t begin
  * \brief Implementation of mp4_fast_start::relocate_moov_before_mdat;
  * see the mfoutput.mp4_fast_start interface.
  */
-bool relocate_moov_before_mdat(const std::filesystem::path& path) {
+namespace {
+
+struct swap_cleanup {
+	const std::filesystem::path& path;
+	const std::filesystem::path& temp_path;
+	const std::filesystem::path& backup_path;
+	bool active{};
+	bool committed{};
+	swap_cleanup(
+		const std::filesystem::path& path_value,
+		const std::filesystem::path& temp_path_value,
+		const std::filesystem::path& backup_path_value,
+		bool active_value, bool committed_value
+	) noexcept : path{ path_value }, temp_path{ temp_path_value },
+		backup_path{ backup_path_value }, active{ active_value },
+		committed{ committed_value } {}
+	swap_cleanup(const swap_cleanup&) = delete;
+	swap_cleanup& operator=(const swap_cleanup&) = delete;
+	swap_cleanup(swap_cleanup&&) = delete;
+	swap_cleanup& operator=(swap_cleanup&&) = delete;
+	~swap_cleanup() {
+		if (not active or committed) return;
+		std::error_code error;
+		if (std::filesystem::exists(backup_path, error) and not std::filesystem::exists(path, error))
+			std::filesystem::rename(backup_path, path, error);
+		std::filesystem::remove(temp_path, error);
+	}
+};
+
+bool relocate_moov_before_mdat_impl(const std::filesystem::path& path) {
 	std::ifstream input{ path, std::ios::binary };
 	if (not input) return false;
 
@@ -237,6 +269,7 @@ bool relocate_moov_before_mdat(const std::filesystem::path& path) {
 	std::filesystem::path backup_path{ path };
 	backup_path += L".faststart.bak";
 	if (std::filesystem::exists(temp_path) or std::filesystem::exists(backup_path)) return false;
+	swap_cleanup cleanup{ path, temp_path, backup_path, true, false };
 	{
 		std::ofstream output{ temp_path, std::ios::binary | std::ios::trunc };
 		if (not output) return false;
@@ -250,8 +283,10 @@ bool relocate_moov_before_mdat(const std::filesystem::path& path) {
 			and copy_range(input, output, mdat->offset, moov->offset)
 			and copy_range(input, output, moov->offset + moov->size, file_size)
 		};
+		output.flush();
+		const bool flushed{ static_cast<bool>(output) };
 		output.close();
-		if (not ok or std::filesystem::file_size(temp_path) != file_size) {
+		if (not ok or not flushed or std::filesystem::file_size(temp_path) != file_size) {
 			std::filesystem::remove(temp_path);
 			return false;
 		}
@@ -271,8 +306,25 @@ bool relocate_moov_before_mdat(const std::filesystem::path& path) {
 		std::filesystem::remove(temp_path);
 		return false;
 	}
-	std::filesystem::remove(backup_path);
+	cleanup.committed = true;
+	std::filesystem::remove(backup_path, error);
 	return true;
+}
+
+} // namespace
+
+/**
+ * \brief Implementation of mp4_fast_start::relocate_moov_before_mdat;
+ * see the mfoutput.mp4_fast_start interface. Failures, including
+ * filesystem exceptions, are reported as false with the original
+ * left in place (swap_cleanup restores it during unwinding).
+ */
+bool relocate_moov_before_mdat(const std::filesystem::path& path) noexcept {
+	try {
+		return relocate_moov_before_mdat_impl(path);
+	} catch (...) {
+		return false;
+	}
 }
 
 }

@@ -17,11 +17,13 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// Scalar big-endian append, deliberately not the bit_cast/byteswap
+// the implementation's write_be uses, so an endian misunderstanding
+// cannot cancel out between the fixture and the code under test.
 template<std::unsigned_integral UInt>
 void append_be(std::vector<unsigned char>& out, UInt value) {
-	const UInt swapped{ std::endian::native == std::endian::big ? value : std::byteswap(value) };
-	const std::array<unsigned char, sizeof(UInt)> bytes{ std::bit_cast<std::array<unsigned char, sizeof(UInt)>>(swapped) };
-	out.append_range(bytes);
+	for (std::size_t index{ sizeof(UInt) }; index > 0; --index)
+		out.push_back(static_cast<unsigned char>(value >> (8 * (index - 1))));
 }
 
 void append_type(std::vector<unsigned char>& out, std::array<char, 4> type) {
@@ -147,6 +149,16 @@ void check_no_leftovers(const fs::path& path) {
 		L"temporary file left behind");
 	Assert::IsFalse(fs::exists(fs::path{ path }.concat(L".faststart.bak")),
 		L"backup file left behind");
+}
+
+/**
+ * \brief Asserts rejection: false, file byte-identical, no leftovers.
+ */
+void expect_rejected(std::string_view name, const std::vector<unsigned char>& original) {
+	const temp_file file{ name, original };
+	Assert::IsFalse(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
+	Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+	check_no_leftovers(file.path);
 }
 
 /**
@@ -278,6 +290,56 @@ public:
 
 		Assert::IsFalse(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
 		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+	}
+
+	TEST_METHOD(EmptyFile) {
+		expect_rejected("empty", {});
+	}
+
+	TEST_METHOD(DuplicateMoov) {
+		const auto moov{ moov_with(chunk_offsets(false, { 100 })) };
+		expect_rejected("dupmoov", concat({ ftyp(), mdat(16), moov, moov }));
+	}
+
+	TEST_METHOD(TrailingData) {
+		auto original{ concat({ ftyp(), mdat(16), moov_with(chunk_offsets(false, { 100 })) }) };
+		original.push_back(0x00);
+		expect_rejected("trailing", original);
+	}
+
+	TEST_METHOD(BoxBeyondEndOfFile) {
+		std::vector<unsigned char> huge;
+		append_be<std::uint32_t>(huge, 0xFFFF'FFFFu);
+		append_type(huge, std::array{ 'm', 'd', 'a', 't' });
+		expect_rejected("hugebox",
+			concat({ ftyp(), huge, moov_with(chunk_offsets(false, { 100 })) }));
+	}
+
+	TEST_METHOD(Co64Overflow) {
+		expect_rejected("co64overflow", concat({
+			ftyp(), mdat(16),
+			moov_with(chunk_offsets(true, { std::numeric_limits<std::uint64_t>::max() - 4 }))
+		}));
+	}
+
+	TEST_METHOD(DeeplyNestedMoov) {
+		std::vector<unsigned char> inner{ chunk_offsets(false, { 100 }) };
+		for (int level{ 0 }; level < 64; ++level)
+			inner = box(std::array{ 't', 'r', 'a', 'k' }, inner);
+		expect_rejected("deepnest",
+			concat({ ftyp(), mdat(16), box(std::array{ 'm', 'o', 'o', 'v' }, inner) }));
+	}
+
+	TEST_METHOD(ExistingTempFile) {
+		const auto original{ concat({ ftyp(), mdat(16), moov_with(chunk_offsets(false, { 100 })) }) };
+		const temp_file file{ "existingtemp", original };
+		const fs::path temp_path{ fs::path{ file.path }.concat(L".faststart.tmp") };
+		{ std::ofstream blocker{ temp_path, std::ios::binary }; blocker << "keep"; }
+		Assert::IsFalse(mfoutput::mp4_fast_start::relocate_moov_before_mdat(file.path));
+		Assert::IsTrue(read_all(file.path) == original, L"file unchanged");
+		Assert::IsTrue(fs::exists(temp_path), L"pre-existing temp untouched");
+		std::error_code error;
+		fs::remove(temp_path, error);
 	}
 };
 

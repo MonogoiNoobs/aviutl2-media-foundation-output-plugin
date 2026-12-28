@@ -47,17 +47,27 @@ template<> struct setting_key_traits<is_accelerated> {
  * \brief Project-file parameter name for the setting key \p Key.
  */
 template<typename Key>
-consteval gsl::czstring get_param_key() noexcept {
+consteval const char8_t* get_param_key() noexcept {
 	if constexpr (std::same_as<Key, video_quality>)
-		return "MFOutput: Video quality";
+		return u8"MFOutput: Video quality";
 	if constexpr (std::same_as<Key, audio_bit_rate>)
-		return "MFOutput: Audio bit rate";
+		return u8"MFOutput: Audio bit rate";
 	if constexpr (std::same_as<Key, prefers_hevc>)
-		return "MFOutput: Is HEVC preferable?";
+		return u8"MFOutput: Is HEVC preferable?";
 	if constexpr (std::same_as<Key, is_accelerated>)
-		return "MFOutput: Is hardware acceleration used?";
+		return u8"MFOutput: Is hardware acceleration used?";
 
 	std::unreachable();
+}
+
+/**
+ * \brief The host parameter name as LPCSTR. PROJECT_FILE expects
+ * UTF-8 text through LPCSTR (the SDK sample passes u8 literals);
+ * this is the only place that reinterprets the key pointer.
+ */
+LPCSTR to_param_key(const char8_t* key) noexcept {
+	[[gsl::suppress("type.1", justification: "PROJECT_FILE takes UTF-8 text as LPCSTR")]]
+	return reinterpret_cast<LPCSTR>(key);
 }
 
 /**
@@ -111,7 +121,7 @@ template<typename Key, std::int32_t Min, std::int32_t Max>
 consteval setting_descriptor make_descriptor() noexcept {
 	return {
 		[](output_configuration& config, const PROJECT_FILE& project_file) {
-			const LPCSTR raw{ project_file.get_param_string(get_param_key<Key>()) };
+			const LPCSTR raw{ project_file.get_param_string(to_param_key(get_param_key<Key>())) };
 			const std::string_view v{ raw ? raw : "" };
 			std::int32_t parsed{};
 			[[gsl::suppress("bounds.1", justification: "from_chars takes a pointer range")]]
@@ -128,7 +138,7 @@ consteval setting_descriptor make_descriptor() noexcept {
 		},
 		[](const output_configuration& config, PROJECT_FILE& project_file) {
 			project_file.set_param_string(
-				get_param_key<Key>(),
+				to_param_key(get_param_key<Key>()),
 				std::to_string(stored_setting(config.*setting_key_traits<Key>::member)).data()
 			);
 		}
@@ -171,22 +181,40 @@ void store(const output_configuration& config, PROJECT_FILE& project_file) {
 namespace {
 
 /**
- * \brief Carries the edited configuration through DialogBoxParam
- * and DWLP_USER, which transport it as an integer. These two
- * helpers are the only places that reinterpret the pointer.
+ * \brief State carried through the modal dialog: the edited copy
+ * plus a failure record, so a control failure inside the noexcept
+ * procedure is distinguishable from the user pressing Cancel and
+ * can be thrown by open_dialog instead of vanishing.
  */
-LPARAM to_dialog_param(output_configuration& edited_configuration_copy) noexcept {
+struct dialog_state {
+	output_configuration edited_configuration_copy;
+	bool failed{};
+	DWORD error{};
+};
+
+/**
+ * \brief Carries the dialog state through DialogBoxParam and
+ * DWLP_USER, which transport it as an integer. These two helpers
+ * are the only places that reinterpret the pointer.
+ */
+LPARAM to_dialog_param(dialog_state& state) noexcept {
 	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
-	return reinterpret_cast<LPARAM>(&edited_configuration_copy);
+	return reinterpret_cast<LPARAM>(&state);
 }
 
-output_configuration& edited_configuration(LPARAM param) noexcept {
+dialog_state& dialog_state_from_param(LPARAM param) noexcept {
 	[[gsl::suppress("type.1", justification: "DialogBoxParam carries the pointer as an integer")]]
-	return *reinterpret_cast<output_configuration*>(param);
+	return *reinterpret_cast<dialog_state*>(param);
 }
 
-output_configuration& edited_configuration_from_dialog(gsl::strict_not_null<HWND> dialog) noexcept {
-	return edited_configuration(GetWindowLongPtrW(dialog, DWLP_USER));
+dialog_state& dialog_state_from_dialog(gsl::strict_not_null<HWND> dialog) noexcept {
+	return dialog_state_from_param(GetWindowLongPtrW(dialog, DWLP_USER));
+}
+
+void fail_dialog(gsl::strict_not_null<HWND> dialog, dialog_state& state) noexcept {
+	state.failed = true;
+	state.error = GetLastError();
+	EndDialog(dialog, IDCANCEL);
 }
 
 /**
@@ -194,12 +222,13 @@ output_configuration& edited_configuration_from_dialog(gsl::strict_not_null<HWND
  * \return TRUE, so the dialog manager sets the initial focus.
  */
 BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexcept {
+	dialog_state& state{ dialog_state_from_param(param) };
 	SetLastError(0);
 	if (SetWindowLongPtrW(dialog, DWLP_USER, param) == 0 and GetLastError() != 0) {
-		EndDialog(dialog, IDCANCEL);
+		fail_dialog(dialog, state);
 		return TRUE;
 	}
-	const output_configuration& edited_configuration_copy{ edited_configuration(param) };
+	const output_configuration& edited_configuration_copy{ state.edited_configuration_copy };
 
 	const HWND video_format_combo{ GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO) };
 	const HWND audio_bit_rate_combo{ GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO) };
@@ -217,7 +246,7 @@ BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexc
 		and ComboBox_SetCurSel(audio_bit_rate_combo, std::to_underlying(edited_configuration_copy.audio_bit_rate)) != CB_ERR
 	};
 	if (not ok) {
-		EndDialog(dialog, IDCANCEL);
+		fail_dialog(dialog, state);
 		return TRUE;
 	}
 	Button_SetCheck(acceleration_check, edited_configuration_copy.is_accelerated);
@@ -234,12 +263,13 @@ BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexc
  * cancelled, so no partial edit is committed.
  */
 void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept {
-	output_configuration& edited_configuration_copy{ edited_configuration_from_dialog(dialog) };
+	dialog_state& state{ dialog_state_from_dialog(dialog) };
+	output_configuration& edited_configuration_copy{ state.edited_configuration_copy };
 	const HWND video_format_combo{ GetDlgItem(dialog, IDC_VIDEO_FORMAT_COMBO) };
 	const HWND audio_bit_rate_combo{ GetDlgItem(dialog, IDC_AUDIO_BIT_RATE_COMBO) };
 	const HWND acceleration_check{ GetDlgItem(dialog, IDC_ACCELERATION_CHECK) };
 	if (video_format_combo == nullptr or audio_bit_rate_combo == nullptr or acceleration_check == nullptr) {
-		EndDialog(dialog, IDCANCEL);
+		fail_dialog(dialog, state);
 		return;
 	}
 	switch (id) {
@@ -251,7 +281,7 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 				and ComboBox_SetCurSel(audio_bit_rate_combo, std::to_underlying(default_configuration.audio_bit_rate)) != CB_ERR
 			};
 			if (not ok) {
-				EndDialog(dialog, IDCANCEL);
+				fail_dialog(dialog, state);
 				break;
 			}
 			Button_SetCheck(acceleration_check, default_configuration.is_accelerated);
@@ -318,8 +348,8 @@ bool open_dialog(
 	gsl::strict_not_null<HWND> window,
 	gsl::strict_not_null<HINSTANCE> instance
 ) {
-	output_configuration edited_configuration_copy{ config };
-	const LPARAM edited_param{ to_dialog_param(edited_configuration_copy) };
+	dialog_state state{ config };
+	const LPARAM edited_param{ to_dialog_param(state) };
 	const INT_PTR dialog_result{ DialogBoxParamW(
 		instance,
 		MAKEINTRESOURCEW(IDD_CONFIGURATION),
@@ -332,9 +362,14 @@ bool open_dialog(
 			gsl::narrow_cast<int>(GetLastError()), std::system_category(),
 			"Configuration dialog could not be shown"
 		};
+	if (state.failed)
+		throw std::system_error{
+			gsl::narrow_cast<int>(state.error), std::system_category(),
+			"Configuration dialog control failure"
+		};
 	if (dialog_result != IDOK)
 		return false;
-	config = edited_configuration_copy;
+	config = state.edited_configuration_copy;
 	return true;
 }
 }

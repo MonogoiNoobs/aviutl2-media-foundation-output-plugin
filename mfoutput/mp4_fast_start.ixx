@@ -25,7 +25,7 @@ export {
 	 *         when it already was. On failure the original file is
 	 *         left untouched.
 	 */
-	bool relocate_moov_before_mdat(const std::filesystem::path& path);
+	bool relocate_moov_before_mdat(const std::filesystem::path& path) noexcept;
 }
 
 }

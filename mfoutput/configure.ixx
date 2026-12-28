@@ -61,7 +61,8 @@ export {
 	 * \param instance Module instance holding the dialog resource.
 	 * \return True when the edited copy was committed (OK), false
 	 *         when it was discarded (Cancel).
-	 * \throws std::system_error When the dialog cannot be shown.
+	 * \throws std::system_error When the dialog cannot be shown or a
+ *         dialog control fails; Cancel is not an error.
 	 */
 	bool open_dialog(
 		output_configuration& config,
