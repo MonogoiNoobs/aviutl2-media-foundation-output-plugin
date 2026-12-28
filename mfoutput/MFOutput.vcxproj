@@ -58,7 +58,6 @@
     </ResourceCompile>
     <Manifest>
       <EnableSegmentHeap>true</EnableSegmentHeap>
-      <AdditionalManifestFiles>additional.manifest %(AdditionalManifestFiles)</AdditionalManifestFiles>
     </Manifest>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -93,7 +92,6 @@
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="Resource.rc" />
-    <None Include="additional.manifest" />
     <None Include="..\MFOutput.Common.props" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
