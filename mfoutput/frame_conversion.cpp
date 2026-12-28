@@ -25,6 +25,23 @@ import std;
 
 namespace mfoutput::frame_conversion {
 
+namespace {
+
+/**
+ * \brief The product of two sizes, rejecting overflow.
+ *
+ * Every size multiplication in this module goes through here, so
+ * the overflow check lives in one place.
+ * \throws overflow_error When the product does not fit.
+ */
+std::size_t checked_size(std::size_t a, std::size_t b) {
+	if (a != 0 and b > std::numeric_limits<std::size_t>::max() / a)
+		throw std::overflow_error{ "Frame size overflow" };
+	return a * b;
+}
+
+}
+
 /**
  * \brief Implementation of to_byte_span; see the interface.
  */
@@ -47,6 +64,16 @@ __declspec(noalias) __declspec(spectre(nomitigation)) void deinterleave_row(
 	std::size_t width,
 	std::size_t offset
 ) {
+	if (width == 0 or offset > 1)
+		throw std::invalid_argument{ "Deinterleave row is empty or offset is not 0 or 1" };
+	const std::size_t src_bytes{ checked_size(2, width) };
+	[[gsl::suppress("type.1", justification: "Overlap is checked by address arithmetic on the two rows")]]
+	const std::uintptr_t src_begin{ reinterpret_cast<std::uintptr_t>(src_row.get()) };
+	[[gsl::suppress("type.1", justification: "Overlap is checked by address arithmetic on the two rows")]]
+	const std::uintptr_t dest_begin{ reinterpret_cast<std::uintptr_t>(dest_row.get()) };
+	if (src_begin < dest_begin + width and dest_begin < src_begin + src_bytes)
+		throw std::invalid_argument{ "Deinterleave rows overlap" };
+
 	const __m128i mask{ _mm_setr_epi8(
 		gsl::narrow<char>(offset + 0), gsl::narrow<char>(offset + 2),
 		gsl::narrow<char>(offset + 4), gsl::narrow<char>(offset + 6),
@@ -92,7 +119,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, pixel
 
 	const std::size_t width{ size.width };
 	const std::size_t height{ size.height };
-	if (width == 0 or height == 0 or pixels.size() != 2uz * width * height or (destination_format == pixel_format::nv12 and (width % 2 != 0 or height % 2 != 0)))
+	if (width == 0 or height == 0 or pixels.size() != checked_size(checked_size(2, width), height) or (destination_format == pixel_format::nv12 and (width % 2 != 0 or height % 2 != 0)))
 		throw std::invalid_argument{ "Frame size does not match the format" };
 
 	[[gsl::suppress("type.1", justification: "Buffer extent is checked by address arithmetic on the locked 2D buffer")]]
@@ -109,8 +136,8 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, pixel
 			throw std::invalid_argument{ stride <= 0 ? "2D buffer stride is not positive" : "2D buffer stride is smaller than a row" };
 
 		[[gsl::suppress("type.1", justification: "Plane extent is checked by address arithmetic before direct writes")]]
-		const std::intptr_t first_row{ reinterpret_cast<std::intptr_t>(scanline) + gsl::narrow<std::intptr_t>(dest_row_offset) * stride };
-		const std::intptr_t high{ first_row + gsl::narrow<std::intptr_t>(rows - 1) * stride + gsl::narrow<std::intptr_t>(row_bytes) };
+		const std::intptr_t first_row{ reinterpret_cast<std::intptr_t>(scanline) + gsl::narrow<std::intptr_t>(checked_size(dest_row_offset, gsl::narrow<std::size_t>(stride))) };
+		const std::intptr_t high{ first_row + gsl::narrow<std::intptr_t>(checked_size(rows - 1, gsl::narrow<std::size_t>(stride))) + gsl::narrow<std::intptr_t>(row_bytes) };
 		if (first_row < buffer_begin_addr or high > buffer_end_addr)
 			throw std::out_of_range{ "2D buffer is smaller than the frame" };
 
@@ -125,7 +152,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, pixel
 	} };
 
 	auto copy_plane{ [&](byte_span src, std::size_t row_bytes, std::size_t rows, std::size_t dest_row_offset) -> void {
-		if (src.size() != row_bytes * rows)
+		if (src.size() != checked_size(row_bytes, rows))
 			throw std::invalid_argument{ "Plane size does not match its dimensions" };
 
 		const plane_view dest{ checked_plane(row_bytes, rows, dest_row_offset) };
@@ -143,7 +170,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, pixel
 		// Convert YUY2 straight into the locked NV12 planes instead of
 		// building an intermediate frame and copying it over.
 		const std::mdspan<const unsigned char, std::dextents<std::size_t, 2>> src{
-			pixels.data(), height, 2 * width
+			pixels.data(), height, checked_size(2, width)
 		};
 
 		// Check both planes before writing either, so a bad UV extent
@@ -170,7 +197,7 @@ void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, pixel
 				1
 			);
 	} else {
-		copy_plane(pixels, 2 * width, height, 0);
+		copy_plane(pixels, checked_size(2, width), height, 0);
 	}
 
 	// SetCurrentLength needs the contiguous size of the locked

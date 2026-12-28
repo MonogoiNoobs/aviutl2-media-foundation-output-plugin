@@ -52,6 +52,11 @@ export {
 	 * \brief Deinterleaves one YUY2 row into a plane row.
 	 *
 	 * Takes the bytes at \p offset (0 for Y, 1 for UV) from each pixel.
+	 * \p src_row must hold 2 * \p width bytes and \p dest_row
+	 * \p width bytes, and the two rows must not overlap.
+	 * \throws invalid_argument On an empty row, an \p offset other
+	 *         than 0 or 1, or overlapping rows.
+	 * \throws overflow_error When 2 * \p width overflows.
 	 */
 	__declspec(noalias) __declspec(spectre(nomitigation)) void deinterleave_row(
 		gsl::strict_not_null<const unsigned char* __restrict> src_row,
@@ -67,7 +72,7 @@ export {
 	 * planes with SIMD shuffles; otherwise the packed plane is
 	 * copied row by row. Every plane extent is checked against the
 	 * locked buffer before writing.
-	 * \throws invalid_argument On a size mismatch.
+	 * \throws invalid_argument On an empty frame or a size mismatch.
 	 * \throws out_of_range When a plane would leave
 	 *         the locked buffer.
 	 */

@@ -62,14 +62,18 @@ bool output(OUTPUT_INFO* output_info) noexcept {
 /**
  * \brief OUTPUT_PLUGIN_TABLE configuration callback; shows the dialog.
  */
-bool open_configuration_dialog(HWND window, HINSTANCE instance) {
+bool open_configuration_dialog(HWND window, HINSTANCE instance) noexcept {
 	if (window == nullptr or instance == nullptr) return false;
-	mfoutput::configure::output_configuration edited{ snapshot_config() };
-	if (mfoutput::configure::open_dialog(edited, gsl::strict_not_null{ window }, gsl::strict_not_null{ instance })) {
-		const std::scoped_lock lock{ config_mutex };
-		config = edited;
+	try {
+		mfoutput::configure::output_configuration edited{ snapshot_config() };
+		if (mfoutput::configure::open_dialog(edited, gsl::strict_not_null{ window }, gsl::strict_not_null{ instance })) {
+			const std::scoped_lock lock{ config_mutex };
+			config = edited;
+		}
+		return true;
+	} catch (...) {
+		return false;
 	}
-	return true;
 }
 
 /**
@@ -96,7 +100,8 @@ bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 	if (project_file == nullptr) return false;
 	try {
-		return mfoutput::configure::store(snapshot_config(), *project_file);
+		mfoutput::configure::store(snapshot_config(), *project_file);
+		return true;
 	} catch (...) {
 		return false;
 	}
@@ -109,7 +114,6 @@ bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
  */
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 	wil::DLLMain(instance, reason, reserved);
-	if (reason == DLL_PROCESS_ATTACH) std::setlocale(0 /* LC_ALL */, ".UTF8");
 	return TRUE;
 }
 

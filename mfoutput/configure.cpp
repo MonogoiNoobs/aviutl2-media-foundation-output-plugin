@@ -94,8 +94,8 @@ constexpr output_configuration default_configuration{};
  * its member.
  */
 struct setting_descriptor {
-	void (*load)(output_configuration&, const PROJECT_FILE&) noexcept;
-	void (*store)(const output_configuration&, PROJECT_FILE&) noexcept;
+	void (*load)(output_configuration&, const PROJECT_FILE&);
+	void (*store)(const output_configuration&, PROJECT_FILE&);
 };
 
 /**
@@ -110,7 +110,7 @@ struct setting_descriptor {
 template<typename Key, std::int32_t Min, std::int32_t Max>
 consteval setting_descriptor make_descriptor() noexcept {
 	return {
-		[](output_configuration& config, const PROJECT_FILE& project_file) noexcept {
+		[](output_configuration& config, const PROJECT_FILE& project_file) {
 			const LPCSTR raw{ project_file.get_param_string(get_param_key<Key>()) };
 			const std::string_view v{ raw ? raw : "" };
 			std::int32_t parsed{};
@@ -126,16 +126,11 @@ consteval setting_descriptor make_descriptor() noexcept {
 			}
 			assign_setting(config.*setting_key_traits<Key>::member, std::clamp(parsed, Min, Max));
 		},
-		[](const output_configuration& config, PROJECT_FILE& project_file) noexcept {
-			try {
-				project_file.set_param_string(
-					get_param_key<Key>(),
-					std::to_string(stored_setting(config.*setting_key_traits<Key>::member)).data()
-				);
-			} catch (...) {
-				// The host accessor reports no failure; a failed
-				// conversion leaves the stored value unchanged.
-			}
+		[](const output_configuration& config, PROJECT_FILE& project_file) {
+			project_file.set_param_string(
+				get_param_key<Key>(),
+				std::to_string(stored_setting(config.*setting_key_traits<Key>::member)).data()
+			);
 		}
 	};
 }
@@ -158,7 +153,8 @@ constexpr std::array setting_descriptors{
 /**
  * \brief Implementation of configure::load; see the :configure interface.
  */
-void load(output_configuration& config, const PROJECT_FILE& project_file) noexcept {
+[[gsl::suppress("f.6", justification: "Descriptor load may throw; noexcept would terminate")]]
+void load(output_configuration& config, const PROJECT_FILE& project_file) {
 	for (const setting_descriptor& descriptor : setting_descriptors)
 		descriptor.load(config, project_file);
 }
@@ -166,11 +162,10 @@ void load(output_configuration& config, const PROJECT_FILE& project_file) noexce
 /**
  * \brief Implementation of configure::store; see the :configure interface.
  */
-bool store(const output_configuration& config, PROJECT_FILE& project_file) noexcept {
+[[gsl::suppress("f.6", justification: "Descriptor store may throw; noexcept would terminate")]]
+void store(const output_configuration& config, PROJECT_FILE& project_file) {
 	for (const setting_descriptor& descriptor : setting_descriptors)
 		descriptor.store(config, project_file);
-
-	return true;
 }
 
 namespace {
@@ -325,13 +320,19 @@ bool open_dialog(
 ) {
 	output_configuration edited_configuration_copy{ config };
 	const LPARAM edited_param{ to_dialog_param(edited_configuration_copy) };
-	if (DialogBoxParamW(
+	const INT_PTR dialog_result{ DialogBoxParamW(
 		instance,
 		MAKEINTRESOURCEW(IDD_CONFIGURATION),
 		window,
 		config_dialog_proc,
 		edited_param
-	) != IDOK)
+	) };
+	if (dialog_result == -1)
+		throw std::system_error{
+			gsl::narrow_cast<int>(GetLastError()), std::system_category(),
+			"Configuration dialog could not be shown"
+		};
+	if (dialog_result != IDOK)
 		return false;
 	config = edited_configuration_copy;
 	return true;

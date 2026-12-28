@@ -59,7 +59,9 @@ export {
 	 * \param config Configuration to edit.
 	 * \param window Owner window of the dialog.
 	 * \param instance Module instance holding the dialog resource.
-	 * \return True when the edited copy was committed (OK).
+	 * \return True when the edited copy was committed (OK), false
+	 *         when it was discarded (Cancel).
+	 * \throws std::system_error When the dialog cannot be shown.
 	 */
 	bool open_dialog(
 		output_configuration& config,
@@ -82,15 +84,14 @@ export {
 	 * \param config Configuration to fill.
 	 * \param project_file Host project-file accessor.
 	 */
-	void load(output_configuration& config, PROJECT_FILE const& project_file) noexcept;
+	void load(output_configuration& config, PROJECT_FILE const& project_file);
 	/**
 	 * \brief Stores \p config into the project file under the same
 	 * keys load reads, as decimal strings.
 	 * \param config Configuration to store.
 	 * \param project_file Host project-file accessor.
-	 * \return Always true; the host accessor reports no failure.
 	 */
-	bool store(const output_configuration& config, PROJECT_FILE& project_file) noexcept;
+	void store(const output_configuration& config, PROJECT_FILE& project_file);
 }
 }
 

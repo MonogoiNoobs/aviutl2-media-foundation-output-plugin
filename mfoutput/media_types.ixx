@@ -41,6 +41,9 @@ namespace mfoutput::media_types {
 export {
 	/**
 	 * \brief Whether encoding uses the D3D11 hardware transform path.
+	 *
+	 * The choice is the caller's: hardware failure throws like any
+	 * other failure here, with no fallback to the software path.
 	 */
 	enum struct acceleration {
 		software,
@@ -141,6 +144,11 @@ export {
 
 	/**
 	 * \brief Audio input description for make_input_media_types.
+	 *
+	 * The input is interleaved 16-bit PCM at \c channel_count
+	 * channels and \c sampling_rate Hz; both must be positive, and
+	 * the MP4/AAC path additionally requires 44100 or 48000 Hz and
+	 * 1, 2, or 6 channels.
 	 */
 	struct audio_input {
 		std::uint32_t channel_count;

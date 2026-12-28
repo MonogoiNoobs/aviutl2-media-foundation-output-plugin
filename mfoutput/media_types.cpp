@@ -39,7 +39,10 @@ namespace mfoutput::media_types {
 
 constexpr std::uint32_t audio_bits_per_sample{ 16 };
 
-/** \brief Nominal video bit rate handed to the encoder, in bits per second. */
+/** \brief Nominal video bit rate handed to the encoder, in bits per
+ * second. Under quality-based VBR the encoder ignores this value
+ * completely; it carries no meaning, but some value must be set, so
+ * the current one is arbitrary. */
 constexpr std::uint32_t nominal_video_bit_rate{ 12'000'000 };
 
 /** \brief Bits per byte, for converting kbps to bytes per second. */
@@ -157,6 +160,12 @@ void enable_quality_vbr(IMFAttributes& attributes, video_quality_value quality) 
 /**
  * \brief Tags a video media type with the color space for its height:
  * BT.601 below 720 lines, BT.2020 from 2160, BT.709 between.
+ *
+ * AviUtl2 splits the color space by resolution into BT.601, BT.709,
+ * and BT.2020 by default. Its settings can change that, and can also
+ * switch the default limited range to full range, but the SDK gives
+ * no way to learn either setting, so this assumes the automatic
+ * choice and the limited range always.
  * \param announce_to When set, the choice is also logged.
  */
 void set_color_space(IMFMediaType& media_type, std::size_t height, LOG_HANDLE* announce_to = nullptr) {
@@ -392,7 +401,8 @@ wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType& input_medi
 	}
 		[[fallthrough]];
 	default:
-		// This key is always ignored, but necessary.
+		// Under quality-based VBR this value is completely ignored
+		// and meaningless, but some value must be set.
 		THROW_IF_FAILED(video_media_type->SetUINT32(MF_MT_AVG_BITRATE, nominal_video_bit_rate));
 		break;
 	}
