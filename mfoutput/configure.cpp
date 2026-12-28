@@ -12,7 +12,8 @@ module;
 #include <windowsx.h>
 #include "resource.h"
 
-#include <gsl/gsl>
+#include <gsl/pointers>
+#include <gsl/util>
 
 #include <aviutl2_sdk/plugin2.h>
 

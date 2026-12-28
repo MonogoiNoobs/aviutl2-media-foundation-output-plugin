@@ -8,7 +8,11 @@
 
 module;
 
-#include <gsl/gsl>
+#include <gsl/narrow>
+#include <gsl/span>
+#include <gsl/util>
+
+#include <ranges>
 
 module mfoutput.mp4_fast_start;
 

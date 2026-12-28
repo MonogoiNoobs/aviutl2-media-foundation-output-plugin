@@ -15,7 +15,7 @@
 
 #include <winrt/base.h>
 
-#include <gsl/gsl>
+#include <gsl/pointers>
 
 import std;
 import mfoutput;

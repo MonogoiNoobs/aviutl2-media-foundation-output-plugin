@@ -13,15 +13,19 @@ module;
 #include <mfidl.h>
 #include <mfreadwrite.h>
 
-#include <gsl/gsl>
+#include <gsl/dyn_array>
+#include <gsl/narrow>
+#include <gsl/pointers>
+#include <gsl/span>
+#include <gsl/util>
 
 #include <aviutl2_sdk/logger2.h>
 #include <aviutl2_sdk/output2.h>
 
 #include <wil/com.h>
-#include <wil/stl.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
+#include <wil/stl.h>
 #include <wil/win32_helpers.h>
 
 #include <winrt/base.h>
@@ -143,10 +147,10 @@ std::uint32_t checked_dimension(int value, bool encoded) {
  * \brief A positive host value (frame rate, channel count, sample
  * rate) when its medium is present, zero when it is not.
  */
-std::uint32_t checked_positive(int value, bool present, const char* message) {
+std::uint32_t checked_positive(int value, bool present, wil::nonnull_zstring_view message) {
 	if (not present) return 0;
 	if (value <= 0)
-		throw std::invalid_argument{ message };
+		throw std::invalid_argument{ message.data() };
 	return gsl::narrow<std::uint32_t>(value);
 }
 
@@ -252,7 +256,7 @@ struct sink_writer_callback
 		return S_OK;
 	}
 
-	STDMETHODIMP OnMarker(DWORD, void*) noexcept override final {
+	STDMETHODIMP OnMarker(DWORD, LPVOID) noexcept override final {
 		return S_OK;
 	}
 

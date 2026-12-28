@@ -15,7 +15,7 @@ module;
 #include <mfreadwrite.h>
 #include <wmcodecdsp.h>
 
-#include <gsl/gsl>
+#include <gsl/narrow>
 
 #include <aviutl2_sdk/logger2.h>
 
@@ -49,6 +49,8 @@ constexpr std::uint32_t nominal_video_bit_rate{ 12'000'000 };
 /** \brief Bits per byte, for converting kbps to bytes per second. */
 constexpr std::uint32_t bits_per_byte{ 8 };
 
+namespace {
+
 /**
  * \brief Extracts the FourCC from a Media Foundation video format GUID.
  */
@@ -81,6 +83,8 @@ frame_rate get_fps(IMFMediaType& media_type) {
 	return result;
 }
 
+}
+
 /**
  * \brief Implementation of get_average_time_per_frame; see the interface.
  */
@@ -92,6 +96,8 @@ mf_time get_average_time_per_frame(IMFMediaType& media_type) {
 
 	return mf_time{ gsl::narrow<std::int64_t>(result) };
 }
+
+namespace {
 
 /**
  * \brief Creates the D3D11 device used by hardware transforms.
@@ -245,6 +251,8 @@ wil::com_ptr<IMFMediaType> make_audio_input_media_type(std::uint32_t channel_cou
 	return input_audio_media_type;
 }
 
+}
+
 /**
  * \brief Implementation of make_input_media_types; see the interface.
  */
@@ -284,6 +292,8 @@ media_stream_set make_input_media_types(
 	return result;
 }
 
+namespace {
+
 /**
  * \brief Builds sink-writer attributes, wiring the D3D manager when
  * hardware acceleration is on.
@@ -310,6 +320,8 @@ wil::com_ptr<IMFAttributes> make_sink_writer_attributes(
 	}
 
 	return attributes;
+}
+
 }
 
 std::filesystem::path make_temp_path(const std::filesystem::path& directory, std::wstring_view prefix) {
@@ -418,6 +430,8 @@ wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType& input_medi
 	return video_media_type;
 }
 
+namespace {
+
 /**
  * \brief Adds an output stream to the sink writer.
  * \return The stream index assigned by the sink writer.
@@ -430,6 +444,8 @@ std::uint32_t configure_output(
 	THROW_IF_FAILED(sink_writer.AddStream(&output_media_type, &stream_index));
 
 	return gsl::narrow<std::uint32_t>(stream_index);
+}
+
 }
 
 /**
@@ -474,6 +490,8 @@ wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 
 	return audio_media_type;
 }
+
+namespace {
 
 /**
  * \brief Sets the video input media type and encoder attributes:
@@ -563,6 +581,8 @@ std::uint32_t configure_audio_stream(
 	const std::uint32_t index{ configure_output(sink_writer, output_media_type) };
 	configure_audio_input(sink_writer, index, quality, container, input_media_type);
 	return index;
+}
+
 }
 
 /**
