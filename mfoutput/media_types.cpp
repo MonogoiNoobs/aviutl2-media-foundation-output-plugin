@@ -147,12 +147,11 @@ wil::com_ptr<IMFMediaType> make_media_type() {
 
 /**
  * \brief Enables quality-based VBR on VC-1/WMA encoder attributes.
- * \param quality Quality value from 1 to 100.
  */
-void enable_quality_vbr(IMFAttributes& attributes, std::uint32_t quality) {
+void enable_quality_vbr(IMFAttributes& attributes, video_quality_value quality) {
 	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_VBRENABLED.fmtid, 1u));
 	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_CONSTRAIN_ENUMERATED_VBRQUALITY.fmtid, 1u));
-	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_DESIRED_VBRQUALITY.fmtid, std::clamp(quality, 1u, 100u)));
+	THROW_IF_FAILED(attributes.SetUINT32(MFPKEY_DESIRED_VBRQUALITY.fmtid, quality.value));
 }
 
 /**
@@ -239,6 +238,18 @@ media_stream_set make_input_media_types(
 	acceleration acceleration_mode,
 	container_kind container
 ) {
+	if (not video.has_value() and not audio.has_value())
+		throw std::invalid_argument{ "No input media type to build" };
+	if (video.has_value()) {
+		if (video->size.width == 0 or video->size.height == 0
+			or video->size.width % 2 != 0 or video->size.height % 2 != 0)
+			throw std::invalid_argument{ "Video dimensions must be positive and even" };
+		if (video->fps.rate == 0 or video->fps.scale == 0)
+			throw std::invalid_argument{ "Frame rate must be positive" };
+	}
+	if (audio.has_value() and (audio->channel_count == 0 or audio->sampling_rate == 0))
+		throw std::invalid_argument{ "Audio channel count and sampling rate must be positive" };
+
 	media_stream_set result;
 	if (video.has_value()) {
 		result.video = media_stream{ .input_media_type = make_video_input_media_type(
@@ -300,7 +311,7 @@ std::wstring make_guid_string() {
  * \brief Implementation of make_sink_writer; see the interface.
  */
 sink_writer_target make_sink_writer(
-	wil::zwstring_view output_name,
+	wil::nonnull_zwstring_view output_name,
 	acceleration acceleration_mode,
 	IMFSinkWriterCallback& callback,
 	LOG_HANDLE& logger
@@ -412,13 +423,36 @@ wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 	audio_bit_rate_choice output_bit_rate,
 	container_kind container
 ) {
+	// The container-to-subtype combinations, in one table: MP4
+	// carries AAC, ASF carries WMA, and nothing else is produced.
+	static const std::array audio_output_formats{
+		std::pair{ container_kind::mp4, MFAudioFormat_AAC },
+		std::pair{ container_kind::asf, MFAudioFormat_WMAudioV9 }
+	};
+	const auto format{ std::ranges::find(audio_output_formats, container, &std::pair<container_kind, GUID>::first) };
+	if (format == audio_output_formats.end())
+		throw std::invalid_argument{ "Unknown container kind" };
+
+	std::uint32_t channel_count{};
+	THROW_IF_FAILED(input_media_type.GetUINT32(MF_MT_AUDIO_NUM_CHANNELS, &channel_count));
+	std::uint32_t sampling_rate{};
+	THROW_IF_FAILED(input_media_type.GetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, &sampling_rate));
+	if (channel_count == 0 or sampling_rate == 0)
+		throw std::invalid_argument{ "Audio channel count and sampling rate must be positive" };
+	if (container == container_kind::mp4) {
+		if (sampling_rate != 44100 and sampling_rate != 48000)
+			throw std::invalid_argument{ "AAC supports only 44100 or 48000 Hz audio" };
+		if (channel_count != 1 and channel_count != 2 and channel_count != 6)
+			throw std::invalid_argument{ "AAC supports only 1, 2, or 6 audio channels" };
+	}
+
 	const wil::com_ptr<IMFMediaType> audio_media_type{ make_media_type() };
 
 	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio));
-	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_SUBTYPE, container == container_kind::asf ? MFAudioFormat_WMAudioV9 : MFAudioFormat_AAC));
-	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_NUM_CHANNELS, 2)));
+	THROW_IF_FAILED(audio_media_type->SetGUID(MF_MT_SUBTYPE, format->second));
+	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, channel_count));
 	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, audio_bit_rate_kbps(output_bit_rate) * 1'000 / bits_per_byte));
-	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MFGetAttributeUINT32(&input_media_type, MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000)));
+	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, sampling_rate));
 	THROW_IF_FAILED(audio_media_type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, audio_bits_per_sample));
 
 	return audio_media_type;
@@ -431,7 +465,7 @@ wil::com_ptr<IMFMediaType> make_audio_output_media_type(
 void configure_video_input(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t index,
-	std::uint32_t quality,
+	video_quality_value quality,
 	const winrt::guid& output_video_format,
 	IMFMediaType& input_video_media_type
 ) {
@@ -448,7 +482,7 @@ void configure_video_input(
 	case FCC('HEVC'):
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncMPVDefaultBPictureCount, 2));
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_Quality));
-		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonQuality, quality));
+		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncCommonQuality, quality.value));
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVEncNumWorkerThreads, 0));
 		THROW_IF_FAILED(encoder_attributes->SetUINT32(CODECAPI_AVLowLatencyMode, 0u));
 		break;
@@ -467,7 +501,7 @@ void configure_video_input(
 void configure_audio_input(
 	IMFSinkWriter& sink_writer,
 	std::uint32_t index,
-	std::uint32_t quality,
+	video_quality_value quality,
 	container_kind container,
 	IMFMediaType& input_audio_media_type
 ) {
@@ -488,7 +522,7 @@ void configure_audio_input(
  */
 std::uint32_t configure_video_stream(
 	IMFSinkWriter& sink_writer,
-	std::uint32_t quality,
+	video_quality_value quality,
 	IMFMediaType& input_media_type,
 	IMFMediaType& output_media_type,
 	const winrt::guid& output_video_format
@@ -504,7 +538,7 @@ std::uint32_t configure_video_stream(
  */
 std::uint32_t configure_audio_stream(
 	IMFSinkWriter& sink_writer,
-	std::uint32_t quality,
+	video_quality_value quality,
 	IMFMediaType& input_media_type,
 	IMFMediaType& output_media_type,
 	container_kind container
@@ -519,7 +553,7 @@ std::uint32_t configure_audio_stream(
  */
 void configure_streams(
 	IMFSinkWriter& sink_writer,
-	std::uint32_t quality,
+	video_quality_value quality,
 	media_stream_set& streams,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 	const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,

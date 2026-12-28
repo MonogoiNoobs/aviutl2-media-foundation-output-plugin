@@ -61,6 +61,29 @@ consteval gsl::czstring get_param_key() noexcept {
 }
 
 /**
+ * \brief Assigns a clamped stored value to a setting member; the
+ * quality member's type clamps again on construction.
+ */
+template<typename Member>
+void assign_setting(Member& member, std::int32_t value) noexcept {
+	member = gsl::narrow_cast<std::remove_cvref_t<Member>>(value);
+}
+void assign_setting(media_types::video_quality_value& member, std::int32_t value) noexcept {
+	member = media_types::video_quality_value{ value };
+}
+
+/**
+ * \brief The stored decimal value of a setting member.
+ */
+template<typename Member>
+std::int32_t stored_setting(const Member& member) noexcept {
+	return gsl::narrow_cast<std::int32_t>(member);
+}
+std::int32_t stored_setting(const media_types::video_quality_value& member) noexcept {
+	return gsl::narrow_cast<std::int32_t>(member.value);
+}
+
+/**
  * \brief The default settings, from the member initializers of
  * output_configuration; the load fallback and dialog reset read it.
  */
@@ -101,15 +124,13 @@ consteval setting_descriptor make_descriptor() noexcept {
 				config.*setting_key_traits<Key>::member = default_configuration.*setting_key_traits<Key>::member;
 				return;
 			}
-			config.*setting_key_traits<Key>::member = gsl::narrow_cast<std::remove_cvref_t<decltype(config.*setting_key_traits<Key>::member)>>(
-				std::clamp(parsed, Min, Max)
-			);
+			assign_setting(config.*setting_key_traits<Key>::member, std::clamp(parsed, Min, Max));
 		},
 		[](const output_configuration& config, PROJECT_FILE& project_file) noexcept {
 			try {
 				project_file.set_param_string(
 					get_param_key<Key>(),
-					std::to_string(gsl::narrow_cast<std::int32_t>(config.*setting_key_traits<Key>::member)).data()
+					std::to_string(stored_setting(config.*setting_key_traits<Key>::member)).data()
 				);
 			} catch (...) {
 				// The host accessor reports no failure; a failed
@@ -123,7 +144,7 @@ consteval setting_descriptor make_descriptor() noexcept {
  * \brief Every persisted setting, in load and store order.
  */
 constexpr std::array setting_descriptors{
-	make_descriptor<video_quality, 1, 100>(),
+	make_descriptor<video_quality, media_types::video_quality_value::minimum, media_types::video_quality_value::maximum>(),
 	make_descriptor<
 		audio_bit_rate,
 		std::to_underlying(media_types::audio_bit_rate_choice::kbps_96), std::to_underlying(media_types::audio_bit_rate_choice::kbps_192)
@@ -197,7 +218,7 @@ BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexc
 		and ComboBox_AddString(audio_bit_rate_combo, L"160") >= 0
 		and ComboBox_AddString(audio_bit_rate_combo, L"192") >= 0
 		and ComboBox_SetCurSel(video_format_combo, edited_configuration_copy.prefers_hevc) != CB_ERR
-		and SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, edited_configuration_copy.video_quality, FALSE)
+		and SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, edited_configuration_copy.video_quality.value, FALSE)
 		and ComboBox_SetCurSel(audio_bit_rate_combo, std::to_underlying(edited_configuration_copy.audio_bit_rate)) != CB_ERR
 	};
 	if (not ok) {
@@ -231,7 +252,7 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 		if (MessageBoxW(dialog, L"全ての設定を初期化しますか？", L"設定値のリセット", MB_YESNO bitor MB_ICONWARNING bitor MB_DEFBUTTON2) == IDYES) {
 			const bool ok{
 				ComboBox_SetCurSel(video_format_combo, default_configuration.prefers_hevc) != CB_ERR
-				and SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, default_configuration.video_quality, FALSE)
+				and SetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, default_configuration.video_quality.value, FALSE)
 				and ComboBox_SetCurSel(audio_bit_rate_combo, std::to_underlying(default_configuration.audio_bit_rate)) != CB_ERR
 			};
 			if (not ok) {
@@ -248,7 +269,7 @@ void on_command(gsl::strict_not_null<HWND> dialog, int id, HWND, UINT) noexcept 
 		BOOL quality_parsed{};
 		const UINT quality{ GetDlgItemInt(dialog, IDC_VIDEO_QUALITY_EDIT, &quality_parsed, FALSE) };
 		if (quality_parsed)
-			edited_configuration_copy.video_quality = std::clamp(quality, 1u, 100u);
+			edited_configuration_copy.video_quality = media_types::video_quality_value{ quality };
 		const int bit_rate_selection{ ComboBox_GetCurSel(audio_bit_rate_combo) };
 		if (bit_rate_selection != CB_ERR)
 			edited_configuration_copy.audio_bit_rate = static_cast<media_types::audio_bit_rate_choice>(std::clamp(
@@ -297,7 +318,7 @@ INT_PTR CALLBACK config_dialog_proc(
  * \brief Implementation of configure::open_dialog; see the :configure
  * interface.
  */
-void open_dialog(
+bool open_dialog(
 	output_configuration& config,
 	gsl::strict_not_null<HWND> window,
 	gsl::strict_not_null<HINSTANCE> instance
@@ -310,7 +331,9 @@ void open_dialog(
 		window,
 		config_dialog_proc,
 		edited_param
-	) == IDOK)
-		config = edited_configuration_copy;
+	) != IDOK)
+		return false;
+	config = edited_configuration_copy;
+	return true;
 }
 }

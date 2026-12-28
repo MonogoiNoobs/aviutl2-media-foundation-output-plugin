@@ -44,7 +44,7 @@ export {
 	 * is_accelerated enables the D3D11 hardware transform path.
 	 */
 	struct output_configuration {
-		std::underlying_type<video_quality>::type video_quality{ 70 };
+		media_types::video_quality_value video_quality{ 70 };
 		media_types::audio_bit_rate_choice audio_bit_rate{ media_types::audio_bit_rate_choice::kbps_192 };
 		std::underlying_type<prefers_hevc>::type prefers_hevc{ false };
 		std::underlying_type<is_accelerated>::type is_accelerated{ false };
@@ -59,8 +59,9 @@ export {
 	 * \param config Configuration to edit.
 	 * \param window Owner window of the dialog.
 	 * \param instance Module instance holding the dialog resource.
+	 * \return True when the edited copy was committed (OK).
 	 */
-	void open_dialog(
+	bool open_dialog(
 		output_configuration& config,
 		gsl::strict_not_null<HWND> window,
 		gsl::strict_not_null<HINSTANCE> instance
@@ -69,16 +70,22 @@ export {
 	/**
 	 * \brief Loads the settings from the project file into \p config.
 	 *
-	 * Missing or unparsable values fall back to the defaults, and every
-	 * value is clamped or normalized into range, so a hand-edited or
-	 * corrupted project file cannot put the dialog or the encoder into
-	 * an out-of-range state.
+	 * The persisted keys and defaults are "MFOutput: Video quality"
+	 * (70), "MFOutput: Audio bit rate" (the 192 kbps choice index),
+	 * "MFOutput: Is HEVC preferable?" (0), and "MFOutput: Is hardware
+	 * acceleration used?" (0), each stored as a decimal string. A
+	 * missing or unparsable value falls back to its default, and a
+	 * parsed value is clamped into range (quality 1 to 100, bit-rate
+	 * index 0 to 3, flags 0 to 1), so a hand-edited or corrupted
+	 * project file cannot put the dialog or the encoder into an
+	 * out-of-range state.
 	 * \param config Configuration to fill.
 	 * \param project_file Host project-file accessor.
 	 */
 	void load(output_configuration& config, PROJECT_FILE const& project_file) noexcept;
 	/**
-	 * \brief Stores \p config into the project file.
+	 * \brief Stores \p config into the project file under the same
+	 * keys load reads, as decimal strings.
 	 * \param config Configuration to store.
 	 * \param project_file Host project-file accessor.
 	 * \return Always true; the host accessor reports no failure.

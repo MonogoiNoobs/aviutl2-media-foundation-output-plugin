@@ -19,6 +19,7 @@ module;
 #include <aviutl2_sdk/output2.h>
 
 #include <wil/com.h>
+#include <wil/stl.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
 
@@ -104,6 +105,38 @@ constexpr acceleration to_acceleration(bool is_accelerated) noexcept {
 
 
 /**
+ * \brief The output path, rejecting a missing one at the entry.
+ */
+std::filesystem::path checked_savefile(wil::nonnull_zwstring_view savefile) {
+	if (savefile.empty())
+		throw std::invalid_argument{ "No output path" };
+	return savefile.c_str();
+}
+
+/**
+ * \brief A video dimension: positive and even when the video is
+ * encoded (YUY2/NV12 chroma is shared between pixel pairs), zero
+ * when it is not.
+ */
+std::uint32_t checked_dimension(int value, bool encoded) {
+	if (not encoded) return 0;
+	if (value <= 0 or value % 2 != 0)
+		throw std::invalid_argument{ "Video dimensions must be positive and even" };
+	return gsl::narrow<std::uint32_t>(value);
+}
+
+/**
+ * \brief A positive host value (frame rate, channel count, sample
+ * rate) when its medium is present, zero when it is not.
+ */
+std::uint32_t checked_positive(int value, bool present, const char* message) {
+	if (not present) return 0;
+	if (value <= 0)
+		throw std::invalid_argument{ message };
+	return gsl::narrow<std::uint32_t>(value);
+}
+
+/**
  * \brief The output request, with OUTPUT_INFO interpreted once.
  *
  * Derived values are fixed at construction and the host callbacks
@@ -116,8 +149,11 @@ struct output_request {
 	 * \brief Interprets and validates the host request.
 	 * \param info Host output description; borrowed, not owned.
 	 * \throws invalid_argument When there is neither
-	 *         video nor audio, or an audio-only extension is chosen
-	 *         without audio.
+	 *         video nor audio, an audio-only extension is chosen
+	 *         without audio, the path or a needed host callback is
+	 *         missing, dimensions are not positive and even, or a
+	 *         frame/sample count or rate is not positive. An
+	 *         unknown extension is treated as .mp4.
 	 */
 	explicit output_request(const OUTPUT_INFO& info);
 
@@ -343,23 +379,24 @@ std::filesystem::path get_upper_extension(const std::filesystem::path& path) {
 
 output_request::output_request(const OUTPUT_INFO& info):
 	info{ info },
-	savefile{ info.savefile },
+	savefile{ checked_savefile(info.savefile ? wil::nonnull_zwstring_view{ info.savefile } : wil::nonnull_zwstring_view{}) },
 	extension{ get_upper_extension(savefile) },
 	has_video{ std::cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_VIDEO, 0) },
 	has_audio{ std::cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_AUDIO, 0) },
 	is_audio_extension{ extension == ".WMA" or extension == ".M4A" },
 	is_asf{ extension == ".WMV" or extension == ".WMA" },
-	is_mp4{ extension == ".MP4" or extension == ".M4A" },
+	// An unknown extension is treated as .mp4.
+	is_mp4{ not is_asf },
 	video_resolution{
-		has_video ? gsl::narrow<std::uint32_t>(info.w) : 0,
-		has_video ? gsl::narrow<std::uint32_t>(info.h) : 0
+		checked_dimension(info.w, has_video and not is_audio_extension),
+		checked_dimension(info.h, has_video and not is_audio_extension)
 	},
 	video_frame_rate{
-		has_video ? gsl::narrow<std::uint32_t>(info.rate) : 0,
-		has_video ? gsl::narrow<std::uint32_t>(info.scale) : 0
+		checked_positive(info.rate, has_video and not is_audio_extension, "Frame rate must be positive"),
+		checked_positive(info.scale, has_video and not is_audio_extension, "Frame rate must be positive")
 	},
-	audio_channels{ has_audio ? gsl::narrow<std::uint32_t>(info.audio_ch) : 0 },
-	audio_rate{ has_audio ? gsl::narrow<std::uint32_t>(info.audio_rate) : 0 },
+	audio_channels{ checked_positive(info.audio_ch, has_audio, "Audio channel count must be positive") },
+	audio_rate{ checked_positive(info.audio_rate, has_audio, "Audio sampling rate must be positive") },
 	frame_count{ info.n },
 	audio_sample_count{ info.audio_n } {
 	if (not has_video and not has_audio)
@@ -367,6 +404,16 @@ output_request::output_request(const OUTPUT_INFO& info):
 
 	if (is_audio_extension and not has_audio)
 		throw std::invalid_argument{ "You've just tried to output audio WITHOUT audio!" };
+
+	if (has_video and not is_audio_extension and frame_count <= 0)
+		throw std::invalid_argument{ "Frame count must be positive" };
+	if (has_audio and audio_sample_count <= 0)
+		throw std::invalid_argument{ "Audio sample count must be positive" };
+	if (info.func_is_abort == nullptr or info.func_rest_time_disp == nullptr
+		or info.func_set_buffer_size == nullptr
+		or (has_video and not is_audio_extension and info.func_get_video == nullptr)
+		or (has_audio and info.func_get_audio == nullptr))
+		throw std::invalid_argument{ "Missing host callback" };
 
 	if (has_audio and not is_asf) {
 		if (audio_rate != 44100 and audio_rate != 48000)
@@ -377,13 +424,12 @@ output_request::output_request(const OUTPUT_INFO& info):
 }
 
 /**
- * \brief Output codec for an extension: HEVC or H.264 for MP4 by
- * preference, VC-1 for WMV, H.264 as the fallback.
+ * \brief Output codec for an extension: VC-1 for ASF, otherwise
+ * HEVC or H.264 by preference (an unknown extension is .mp4).
  */
 constexpr winrt::guid get_suitable_output_video_format_guid(const output_request& request, video_codec_preference preference) noexcept {
-	if (request.is_mp4) [[likely]] return preference == video_codec_preference::hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
 	if (request.is_asf) return MFVideoFormat_WVC1;
-	return MFVideoFormat_H264;
+	return preference == video_codec_preference::hevc ? MFVideoFormat_HEVC : MFVideoFormat_H264;
 }
 
 byte_span output_request::video_frame(int frame) const {
@@ -610,7 +656,7 @@ void log_configuration(
 ) {
 	// Report the format this run actually encodes, not the stored
 	// preference: ASF is always VC-1, audio-only runs have no video,
-	// and unknown extensions fall back to H.264.
+	// and an unknown extension is treated as .mp4.
 	const std::wstring_view effective_format{
 		not request.has_video or request.is_audio_extension ? L"none" :
 		request.is_asf ? L"VC-1" :
@@ -620,7 +666,7 @@ void log_configuration(
 	logger.info(&logger, std::format(
 		L"Video format: {}; Quality: {}; Audio bit rate: {}kbps; Acceleration: {}",
 		effective_format,
-		configuration.video_quality,
+		configuration.video_quality.value,
 		audio_bit_rate_kbps(configuration.audio_bit_rate),
 		configuration.is_accelerated
 	).data());

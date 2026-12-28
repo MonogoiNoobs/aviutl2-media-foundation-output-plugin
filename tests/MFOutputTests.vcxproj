@@ -34,6 +34,7 @@
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
+  <Import Project="..\MFOutput.Common.props" />
   <PropertyGroup>
     <IncludePath>$(VCToolsInstallDir)..\..\..\Auxiliary\VS\UnitTest\include;$(IncludePath)</IncludePath>
     <LibraryPath>$(VCToolsInstallDir)..\..\..\Auxiliary\VS\UnitTest\lib;$(LibraryPath)</LibraryPath>
@@ -41,30 +42,12 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <WarningLevel>Level4</WarningLevel>
-      <SpectreMitigation>Spectre</SpectreMitigation>
-      <TreatAngleIncludeAsExternal>true</TreatAngleIncludeAsExternal>
-      <ExternalWarningLevel>TurnOffAllWarnings</ExternalWarningLevel>
-      <ExternalTemplatesDiagnostics>false</ExternalTemplatesDiagnostics>
-      <SDLCheck>true</SDLCheck>
-      <LanguageStandard>stdcpplatest</LanguageStandard>
-      <TreatWarningAsError>true</TreatWarningAsError>
-      <ControlFlowGuard>Guard</ControlFlowGuard>
-      <AdditionalOptions>/utf-8 /Zc:preprocessor /Zc:inline /Zc:__cplusplus /Zc:checkGwOdr /Gw %(AdditionalOptions)</AdditionalOptions>
-      <EnableModules>true</EnableModules>
-      <ScanSourceForModuleDependencies>true</ScanSourceForModuleDependencies>
-      <MultiProcessorCompilation>true</MultiProcessorCompilation>
-      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
-      <GuardEHContMetadata>true</GuardEHContMetadata>
-      <PreprocessorDefinitions>NOMINMAX;WIN32_LEAN_AND_MEAN;WINRT_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(SolutionDir)third_party\gsl\include;$(SolutionDir)third_party\wil\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
-    <Link>
-      <GenerateDebugInformation>true</GenerateDebugInformation>
-      <ControlFlowGuard>Guard</ControlFlowGuard>
-      <CETCompat>true</CETCompat>
-    </Link>
   </ItemDefinitionGroup>
+  <ItemGroup>
+    <None Include="..\MFOutput.Common.props" />
+  </ItemGroup>
   <ItemGroup>
     <ClCompile Include="mp4_fast_start_tests.cpp" />
     <ClCompile Include="frame_conversion_tests.cpp" />

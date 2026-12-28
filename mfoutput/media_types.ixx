@@ -12,8 +12,8 @@
  * objects are in use. The acceleration and container_kind passed
  * across the calls of one output run must agree with each other;
  * nothing here checks that. Supported output extensions are .mp4
- * and .m4a (MP4) and .wmv and .wma (ASF); anything else takes the
- * MP4 side.
+ * and .m4a (MP4) and .wmv and .wma (ASF); an unknown extension is
+ * treated as .mp4.
  */
 
 module;
@@ -49,7 +49,7 @@ export {
 
 	/**
 	 * \brief Output container family: MP4 (AAC/H.264/HEVC) or ASF
-	 * (WMA/VC-1). Extensions outside both take the MP4 side.
+	 * (WMA/VC-1). An unknown extension is treated as .mp4.
 	 */
 	enum struct container_kind {
 		mp4,
@@ -74,6 +74,24 @@ export {
 	[[nodiscard]] constexpr std::uint32_t audio_bit_rate_kbps(audio_bit_rate_choice choice) noexcept {
 		return 32u * (3u + static_cast<std::uint32_t>(choice));
 	}
+
+	/**
+	 * \brief Encoder quality value, closed to [minimum, maximum] at
+	 * construction; this is the one place the range is spelled out.
+	 */
+	struct video_quality_value {
+		static constexpr std::int32_t minimum{ 1 };
+		static constexpr std::int32_t maximum{ 100 };
+		std::uint32_t value;
+
+		template<std::integral Value>
+		constexpr explicit video_quality_value(Value quality) noexcept:
+			value{
+				std::cmp_less(quality, minimum) ? static_cast<std::uint32_t>(minimum) :
+				std::cmp_greater(quality, maximum) ? static_cast<std::uint32_t>(maximum) :
+				static_cast<std::uint32_t>(quality)
+			} {}
+	};
 
 	/**
 	 * \brief Video frame size in pixels.
@@ -220,7 +238,7 @@ export {
 	 * output name only selects the container type.
 	 */
 	[[nodiscard]] sink_writer_target make_sink_writer(
-		wil::zwstring_view output_name,
+		wil::nonnull_zwstring_view output_name,
 		acceleration acceleration_mode,
 		IMFSinkWriterCallback& callback,
 		LOG_HANDLE& logger
@@ -230,13 +248,13 @@ export {
 	 * \brief Configures whichever of the video and audio streams exist,
 	 * recording their indexes in \p streams.
 	 *
-	 * \p quality is the 1-to-100 quality value: it always drives the
+	 * \p quality always drives the
 	 * video encoder, and it drives the audio encoder only for ASF
 	 * (WMA quality VBR); AAC audio ignores it.
 	 */
 	void configure_streams(
 		IMFSinkWriter& sink_writer,
-		std::uint32_t quality,
+		video_quality_value quality,
 		media_stream_set& streams,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
 		const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,
