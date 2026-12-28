@@ -54,7 +54,7 @@ using mfoutput::media_types::get_average_time_per_frame;
 using mfoutput::media_types::get_pcm_block_alignment;
 using mfoutput::media_types::make_audio_output_media_type;
 using mfoutput::media_types::make_input_media_types;
-using mfoutput::media_types::make_guid_string;
+using mfoutput::media_types::make_temp_path;
 using mfoutput::media_types::make_media_buffer;
 using mfoutput::media_types::make_sink_writer;
 using mfoutput::media_types::make_video_output_media_type;
@@ -68,10 +68,17 @@ namespace mfoutput {
 
 namespace {
 
-/** \brief Reusable video samples kept in flight. */
+/** \brief Reusable video samples kept in flight.
+ *
+ * This is the memory bound for the video ring: at most this many
+ * frame buffers exist, whatever the frame count. 64 was kept
+ * because measured committed memory stayed flat over a full
+ * encode at this size, while a fresh buffer per frame grew it
+ * without bound; the count is not scaled by resolution.
+ */
 constexpr std::size_t video_ring_size{ 64 };
 
-/** \brief Reusable audio samples kept in flight. */
+/** \brief Reusable audio samples kept in flight (one second each). */
 constexpr std::size_t audio_ring_size{ 8 };
 
 /** \brief Host video frames buffered ahead of the encoder. */
@@ -82,6 +89,12 @@ constexpr int audio_buffer_seconds{ 8 };
 
 /** \brief How often a full sample ring re-checks for a free slot. */
 constexpr std::chrono::milliseconds slot_poll_interval{ 1 };
+
+/** \brief Longest wait for a ring slot to become reusable. */
+constexpr std::chrono::seconds slot_wait_timeout{ 30 };
+
+/** \brief Longest wait for the asynchronous Finalize to complete. */
+constexpr std::chrono::seconds finalize_wait_timeout{ 60 };
 
 /** \brief Media Foundation time units per second. */
 constexpr std::int64_t mf_time_units_per_second{ 10'000'000 };
@@ -211,7 +224,12 @@ struct output_request {
  * signals when the asynchronous Finalize completes.
  *
  * Methods run on sink-writer threads, so the shared state is an
- * event plus an atomic status. OnMarker is unused: marker
+ * event plus atomic statuses. Lifetime is the COM reference
+ * count from winrt::implements: the session and the sink writer
+ * each hold a reference, so the callback outlives both the
+ * asynchronous Finalize and any in-flight stream error. No
+ * method throws across the COM boundary; a failure while
+ * reporting is kept in stream_error instead. OnMarker is unused: marker
  * consumption lags the encoder's processed count enough to stall
  * the video ring, so reuse is gated on GetStatistics instead.
  */
@@ -258,7 +276,12 @@ struct sink_writer_callback
 	}
 
 	STDMETHODIMP OnTransformChange() noexcept override final {
-		logger->info(logger, L"Sink writer changed its transform chain.");
+		try {
+			logger->info(logger, L"Sink writer changed its transform chain.");
+		} catch (...) {
+			HRESULT expected{ S_OK };
+			stream_error.compare_exchange_strong(expected, wil::ResultFromCaughtException());
+		}
 		return S_OK;
 	}
 };
@@ -288,6 +311,14 @@ struct sample_ring {
 	 * it with \p make_buffer on first use of the slot.
 	 * \return The sample, or an empty com_ptr when the host reports
 	 * an abort while waiting for the slot to become reusable.
+	 * \throws std::runtime_error when no slot becomes reusable
+	 *         within slot_wait_timeout; the abort check runs on
+	 *         the same poll interval.
+	 *
+	 * The slot ordinal is not recorded here: it is the reuse
+	 * gate, so it must name a sample the sink writer actually
+	 * accepted. Call mark_submitted after a successful
+	 * WriteSample.
 	 */
 	template<typename MakeBuffer>
 		requires std::invocable<MakeBuffer>
@@ -300,6 +331,9 @@ struct sample_ring {
 		const std::size_t slot_index{ gsl::narrow<std::size_t>(ordinal) % slots.size() };
 		ring_slot& slot{ gsl::at(slots, slot_index) };
 		if (slot.sample) {
+			const std::chrono::steady_clock::time_point deadline{
+				std::chrono::steady_clock::now() + slot_wait_timeout
+			};
 			while (true) {
 				MF_SINK_WRITER_STATISTICS stats{
 					.cb = gsl::narrow<DWORD>(sizeof(stats))
@@ -308,6 +342,8 @@ struct sample_ring {
 				if (std::cmp_greater(stats.qwNumSamplesProcessed, slot.ordinal))
 					break;
 				if (request.is_aborted()) return {};
+				if (std::chrono::steady_clock::now() >= deadline)
+					throw std::runtime_error{ "Timed out waiting for a reusable sample slot" };
 				std::this_thread::sleep_for(slot_poll_interval);
 			}
 		} else {
@@ -316,8 +352,12 @@ struct sample_ring {
 			THROW_IF_FAILED(sample->AddBuffer(make_buffer().get()));
 			slot.sample = std::move(sample);
 		}
-		slot.ordinal = ordinal;
 		return slot.sample;
+	}
+
+	/** \brief Records \p ordinal as submitted, arming the reuse gate. */
+	void mark_submitted(std::int64_t ordinal) {
+		gsl::at(slots, gsl::narrow<std::size_t>(ordinal) % slots.size()).ordinal = ordinal;
 	}
 };
 
@@ -512,6 +552,13 @@ output_session make_session(
 	return session;
 }
 
+/** \brief Checked int64 product for timestamp arithmetic. */
+std::int64_t checked_product(std::int64_t lhs, std::int64_t rhs) {
+	if (lhs < 0 or rhs < 0 or (lhs != 0 and rhs > std::numeric_limits<std::int64_t>::max() / lhs))
+		throw std::overflow_error{ "Timestamp overflow" };
+	return lhs * rhs;
+}
+
 bool output_session::write_video(const output_request& request, std::int32_t frame, acceleration acceleration_mode) {
 	if (request.is_aborted()) return false;
 
@@ -533,9 +580,10 @@ bool output_session::write_video(const output_request& request, std::int32_t fra
 		*buffer, yuy2, acceleration_mode == acceleration::hardware ? pixel_format::nv12 : pixel_format::yuy2
 	);
 
-	THROW_IF_FAILED(sample->SetSampleTime((video_duration * frame).count()));
+	THROW_IF_FAILED(sample->SetSampleTime(checked_product(video_duration.count(), frame)));
 	THROW_IF_FAILED(sample->SetSampleDuration(video_duration.count()));
 	THROW_IF_FAILED(sink_writer->WriteSample(streams.video->index, sample.get()));
+	video_ring.mark_submitted(frame);
 	return true;
 }
 
@@ -562,10 +610,19 @@ bool output_session::write_audio(
 		return true;
 	}
 
-	const std::size_t actual_samples{ audio_data.size() / get_pcm_block_alignment(request.audio_channels) };
+	const std::uint32_t block_alignment{ get_pcm_block_alignment(request.audio_channels) };
 	const std::int32_t expected_samples{ std::min<std::int32_t>(
 		gsl::narrow<std::int32_t>(request.audio_rate), request.audio_sample_count - sample_index
 	) };
+	// The host may return more than asked for, and a trailing
+	// partial frame has no whole sample in it. Keep at most the
+	// expected whole samples: the excess is dropped, and the
+	// final short chunk is written at its actual length below
+	// (sample_duration follows actual_samples, not one second).
+	const std::size_t actual_samples{ std::min<std::size_t>(
+		audio_data.size() / block_alignment, gsl::narrow<std::size_t>(expected_samples)
+	) };
+	const byte_span audio_chunk{ audio_data.first(actual_samples * block_alignment) };
 	if (actual_samples < gsl::narrow<std::size_t>(expected_samples)) {
 		logger.warn(&logger, std::format(
 			L"Audio gap: {} of {} samples at {} of {}.",
@@ -573,8 +630,12 @@ bool output_session::write_audio(
 		).data());
 	}
 
-	const mf_time sample_duration{ mf_time_units_per_second * gsl::narrow<std::int64_t>(actual_samples) / request.audio_rate };
-	const mf_time sample_time{ mf_time_units_per_second * sample_index / request.audio_rate };
+	const mf_time sample_duration{
+		checked_product(mf_time_units_per_second, gsl::narrow<std::int64_t>(actual_samples)) / request.audio_rate
+	};
+	const mf_time sample_time{
+		checked_product(mf_time_units_per_second, sample_index) / request.audio_rate
+	};
 
 	const std::uint32_t buffer_size{ gsl::narrow<std::uint32_t>(
 		request.audio_rate * get_pcm_block_alignment(request.audio_channels)
@@ -591,11 +652,12 @@ bool output_session::write_audio(
 
 	wil::com_ptr<IMFMediaBuffer> buffer{};
 	THROW_IF_FAILED(sample->GetBufferByIndex(0, std::out_ptr(buffer)));
-	frame_conversion::copy_wave(*buffer, audio_data);
+	frame_conversion::copy_wave(*buffer, audio_chunk);
 
 	THROW_IF_FAILED(sample->SetSampleTime(sample_time.count()));
 	THROW_IF_FAILED(sample->SetSampleDuration(sample_duration.count()));
 	THROW_IF_FAILED(sink_writer->WriteSample(audio_stream.index, sample.get()));
+	audio_ring.mark_submitted(audio_submitted);
 	++audio_submitted;
 	return true;
 }
@@ -613,7 +675,10 @@ HRESULT output_session::finalize() const {
 	if (FAILED(hr)) return hr;
 
 	// With a callback set, Finalize completes asynchronously.
-	callback->finalized.wait();
+	if (not callback->finalized.wait(
+		gsl::narrow<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(finalize_wait_timeout).count())
+	))
+		return HRESULT_FROM_WIN32(WAIT_TIMEOUT);
 	return callback->finalize_status.load();
 }
 
@@ -712,8 +777,10 @@ bool output_file(
 		}
 
 		const std::filesystem::path staging_path{
-			std::filesystem::path{ request.savefile }.replace_extension(
-				std::format(L".{}.tmp", make_guid_string()))
+			make_temp_path(
+				std::filesystem::path{ request.savefile }.parent_path(),
+				std::filesystem::path{ request.savefile }.stem().wstring() + L"."
+			)
 		};
 		{
 			// Exclusive creation: never truncate an existing file, and

@@ -296,12 +296,12 @@ wil::com_ptr<IMFAttributes> make_sink_writer_attributes(
 	return attributes;
 }
 
-std::wstring make_guid_string() {
+std::filesystem::path make_temp_path(const std::filesystem::path& directory, std::wstring_view prefix) {
 	GUID id{};
 	THROW_IF_FAILED(CoCreateGuid(&id));
-	return std::format(
-		L"{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
-		id.Data1, id.Data2, id.Data3,
+	return directory / std::format(
+		L"{}{:08X}-{:04X}-{:04X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}.tmp",
+		prefix, id.Data1, id.Data2, id.Data3,
 		id.Data4[0], id.Data4[1], id.Data4[2], id.Data4[3],
 		id.Data4[4], id.Data4[5], id.Data4[6], id.Data4[7]
 	);
@@ -321,8 +321,7 @@ sink_writer_target make_sink_writer(
 	};
 
 	const std::filesystem::path temp_path{
-		std::filesystem::temp_directory_path()
-		/ std::format(L"MFOutput-{}.tmp", make_guid_string())
+		make_temp_path(std::filesystem::temp_directory_path(), L"MFOutput-")
 	};
 
 	wil::com_ptr<IMFByteStream> byte_stream{};

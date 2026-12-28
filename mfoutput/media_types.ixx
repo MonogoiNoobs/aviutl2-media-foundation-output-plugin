@@ -189,9 +189,12 @@ export {
 	);
 
 	/**
-	 * \brief A fresh GUID as text, for naming temporary files.
+	 * \brief A temporary file path: \p prefix, a fresh GUID, and
+	 * the .tmp suffix, in \p directory.
 	 */
-	[[nodiscard]] std::wstring make_guid_string();
+	[[nodiscard]] std::filesystem::path make_temp_path(
+		const std::filesystem::path& directory, std::wstring_view prefix
+	);
 
 	/**
 	 * \brief Sink writer writing to a temporary file, with the byte
