@@ -11,6 +11,7 @@
 #include <aviutl2_sdk/logger2.h>
 #include <aviutl2_sdk/output2.h>
 
+#include <wil/resource.h>
 #include <wil/result_macros.h>
 
 #include <winrt/base.h>
@@ -31,18 +32,18 @@ LOG_HANDLE* aviutl_logger{ nullptr };
  * \brief Shared configuration owned here; the plugin callbacks carry
  * no user data, so the state lives in static storage at the entry
  * point. The optional stays empty until a project load fills it.
- * Every access is under config_mutex, and callers work on a copy,
+ * Every access is under config_srwlock, and callers work on a copy,
  * so the host may call the callbacks concurrently.
  */
 std::optional<mfoutput::configure::output_configuration> config{};
-std::mutex config_mutex;
+wil::srwlock config_srwlock;
 
 /**
  * \brief A copy of the shared configuration, creating the default
  * one when no project load has filled it yet.
  */
-mfoutput::configure::output_configuration snapshot_config() {
-	const std::scoped_lock lock{ config_mutex };
+mfoutput::configure::output_configuration snapshot_config() noexcept {
+	auto lock{ config_srwlock.lock_exclusive() };
 	if (not config.has_value()) config.emplace();
 	return *config;
 }
@@ -86,14 +87,7 @@ void log_caught_exception(std::wstring_view operation) noexcept {
 [[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
 bool output(OUTPUT_INFO* output_info) noexcept {
 	if (output_info == nullptr or aviutl_logger == nullptr) return false;
-	try {
-		return mfoutput::output_file(*output_info, snapshot_config(), *aviutl_logger);
-	} catch (...) {
-		// output_file logs its own failures and does not throw, so
-		// only snapshot_config can land here.
-		log_caught_exception(L"Output");
-		return false;
-	}
+	return mfoutput::output_file(*output_info, snapshot_config(), *aviutl_logger);
 }
 
 /**
@@ -104,7 +98,7 @@ bool open_configuration_dialog(HWND window, HINSTANCE instance) noexcept {
 	try {
 		mfoutput::configure::output_configuration edited{ snapshot_config() };
 		if (mfoutput::configure::open_dialog(edited, gsl::strict_not_null{ window }, gsl::strict_not_null{ instance })) {
-			const std::scoped_lock lock{ config_mutex };
+			auto lock{ config_srwlock.lock_exclusive() };
 			config = edited;
 		}
 		return true;
@@ -123,7 +117,7 @@ bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 	try {
 		mfoutput::configure::output_configuration loaded{};
 		mfoutput::configure::load(loaded, *project_file);
-		const std::scoped_lock lock{ config_mutex };
+		auto lock{ config_srwlock.lock_exclusive() };
 		config = loaded;
 		return true;
 	} catch (...) {
@@ -150,7 +144,7 @@ bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 }
 
 /**
- * \brief DLL entry point; forwards to WIL and selects UTF-8 locale.
+ * \brief DLL entry point; forwards to WIL.
  */
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 	wil::DLLMain(instance, reason, reserved);

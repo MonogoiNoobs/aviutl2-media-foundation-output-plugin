@@ -14,6 +14,8 @@ module;
 
 #include <gsl/pointers>
 #include <gsl/util>
+#include <gsl/zstring>
+#include <gsl/span_ext>
 
 #include <aviutl2_sdk/plugin2.h>
 
@@ -31,6 +33,8 @@ import std;
 namespace mfoutput::configure {
 
 namespace {
+
+using cu8zstring = gsl::basic_zstring<const char8_t, gsl::dynamic_extent>;
 
 template<typename Key> struct setting_key_traits;
 template<> struct setting_key_traits<video_quality> {
@@ -50,7 +54,7 @@ template<> struct setting_key_traits<is_accelerated> {
  * \brief Project-file parameter name for the setting key \p Key.
  */
 template<typename Key>
-consteval const char8_t* get_param_key() noexcept {
+consteval cu8zstring get_param_key() noexcept {
 	if constexpr (std::same_as<Key, video_quality>)
 		return u8"MFOutput: Video quality";
 	if constexpr (std::same_as<Key, audio_bit_rate>)
@@ -68,7 +72,7 @@ consteval const char8_t* get_param_key() noexcept {
  * UTF-8 text through LPCSTR (the SDK sample passes u8 literals);
  * this is the only place that reinterprets the key pointer.
  */
-LPCSTR to_param_key(const char8_t* key) noexcept {
+LPCSTR to_param_key(cu8zstring key) noexcept {
 	[[gsl::suppress("type.1", justification: "PROJECT_FILE takes UTF-8 text as LPCSTR")]]
 	return reinterpret_cast<LPCSTR>(key);
 }
