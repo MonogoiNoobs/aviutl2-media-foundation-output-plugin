@@ -31,7 +31,8 @@ LOG_HANDLE* aviutl_logger{ nullptr };
 /**
  * \brief Shared configuration owned here; the plugin callbacks carry
  * no user data, so the state lives in static storage at the entry
- * point. The optional stays empty until a project load fills it.
+ * point. The optional stays empty until the first snapshot or
+ * project load fills it.
  * Every access is under config_srwlock, and callers work on a copy,
  * so the host may call the callbacks concurrently. The lock is
  * always taken exclusively; an SRWLOCK is used instead of
