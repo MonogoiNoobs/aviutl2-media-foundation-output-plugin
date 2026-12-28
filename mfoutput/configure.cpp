@@ -223,8 +223,8 @@ void fail_dialog(gsl::strict_not_null<HWND> dialog, dialog_state& state) noexcep
  */
 BOOL on_init_dialog(gsl::strict_not_null<HWND> dialog, HWND, LPARAM param) noexcept {
 	dialog_state& state{ dialog_state_from_param(param) };
-	SetLastError(0);
-	if (SetWindowLongPtrW(dialog, DWLP_USER, param) == 0 and GetLastError() != 0) {
+	SetLastError(ERROR_SUCCESS);
+	if (SetWindowLongPtrW(dialog, DWLP_USER, param) == 0 and GetLastError() != ERROR_SUCCESS) {
 		fail_dialog(dialog, state);
 		return TRUE;
 	}
