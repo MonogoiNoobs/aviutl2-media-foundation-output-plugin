@@ -25,6 +25,7 @@ module;
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
+#include <wil/safecast.h>
 #include <wil/stl.h>
 #include <wil/win32_helpers.h>
 
@@ -312,14 +313,14 @@ struct sample_ring {
 	template <typename MakeBuffer>
 		requires std::invocable<MakeBuffer> &&
 				 std::convertible_to<std::invoke_result_t<MakeBuffer>, wil::com_ptr<IMFMediaBuffer>>
-	wil::com_ptr<IMFSample> acquire(IMFSinkWriter &sink_writer, std::uint32_t stream_index,
-									const output_request &request, std::int64_t ordinal, MakeBuffer &&make_buffer) {
+	wil::com_ptr<IMFSample> acquire(IMFSinkWriter &sink_writer, DWORD stream_index, const output_request &request,
+									std::int64_t ordinal, MakeBuffer &&make_buffer) {
 		const std::size_t slot_index{gsl::narrow<std::size_t>(ordinal) % slots.size()};
 		ring_slot &slot{gsl::at(slots, slot_index)};
 		if (slot.sample) {
 			const std::chrono::steady_clock::time_point deadline{std::chrono::steady_clock::now() + slot_wait_timeout};
 			while (true) {
-				MF_SINK_WRITER_STATISTICS stats{.cb = gsl::narrow<DWORD>(sizeof(stats))};
+				MF_SINK_WRITER_STATISTICS stats{.cb = wil::safe_cast<DWORD>(sizeof(stats))};
 				THROW_IF_FAILED(sink_writer.GetStatistics(stream_index, &stats));
 				if (std::cmp_greater(stats.qwNumSamplesProcessed, slot.ordinal))
 					break;
@@ -602,8 +603,8 @@ bool output_session::write_audio(const output_request &request, std::int32_t sam
 								  request.audio_rate};
 	const mf_time sample_time{checked_product(mf_time_units_per_second, sample_index) / request.audio_rate};
 
-	const std::uint32_t buffer_size{
-		gsl::narrow<std::uint32_t>(request.audio_rate * get_pcm_block_alignment(request.audio_channels))};
+	const DWORD buffer_size{
+		wil::safe_cast<DWORD>(request.audio_rate * get_pcm_block_alignment(request.audio_channels))};
 	const wil::com_ptr<IMFSample> sample{
 		audio_ring.acquire(*sink_writer, audio_stream.index, request, audio_submitted, [&] {
 			return make_media_buffer(*audio_stream.input_media_type, mf_time{mf_time_units_per_second}, buffer_size);
@@ -633,8 +634,8 @@ HRESULT output_session::finalize() const {
 		return hr;
 
 	// With a callback set, Finalize completes asynchronously.
-	if (not callback->finalized.wait(
-			gsl::narrow<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(finalize_wait_timeout).count())))
+	if (not callback->finalized.wait(wil::safe_cast<DWORD>(
+			std::chrono::duration_cast<std::chrono::milliseconds>(finalize_wait_timeout).count())))
 		return HRESULT_FROM_WIN32(WAIT_TIMEOUT);
 	return callback->finalize_status.load();
 }

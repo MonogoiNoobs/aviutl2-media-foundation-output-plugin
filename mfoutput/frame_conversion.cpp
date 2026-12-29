@@ -15,6 +15,7 @@ module;
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
+#include <wil/safecast.h>
 
 #pragma comment(lib, "Mfplat")
 
@@ -222,7 +223,7 @@ void copy_wave(IMFMediaBuffer &buffer, byte_span pcm) {
 
 	std::ranges::copy(pcm, dest.begin());
 
-	THROW_IF_FAILED(buffer.SetCurrentLength(gsl::narrow<DWORD>(pcm.size())));
+	THROW_IF_FAILED(buffer.SetCurrentLength(wil::safe_cast<DWORD>(pcm.size())));
 }
 
 } // namespace mfoutput::frame_conversion

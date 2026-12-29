@@ -102,7 +102,7 @@ export {
 	 * \brief One configured sink-writer stream and its input media type.
 	 */
 	struct media_stream {
-		std::uint32_t index{};
+		DWORD index{};
 		wil::com_ptr<IMFMediaType> input_media_type;
 	};
 
@@ -246,9 +246,9 @@ export {
 	 * (an MF alignment constant) are lower bounds passed through to
 	 * MFCreateMediaBufferFromMediaType.
 	 */
-	[[nodiscard]] wil::com_ptr<IMFMediaBuffer>
-	make_media_buffer(IMFMediaType &input_media_type, mf_time duration, std::uint32_t minimum_length = 0,
-					  std::uint32_t minimum_alignment = MF_32_BYTE_ALIGNMENT);
+	[[nodiscard]] wil::com_ptr<IMFMediaBuffer> make_media_buffer(IMFMediaType &input_media_type, mf_time duration,
+																 DWORD minimum_length = 0,
+																 DWORD minimum_alignment = MF_32_BYTE_ALIGNMENT);
 }
 
 } // namespace mfoutput::media_types

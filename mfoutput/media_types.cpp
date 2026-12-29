@@ -22,6 +22,7 @@ module;
 #include <wil/com.h>
 #include <wil/resource.h>
 #include <wil/result_macros.h>
+#include <wil/safecast.h>
 #include <wil/stl.h>
 
 #include <winrt/base.h>
@@ -107,9 +108,8 @@ wil::com_ptr<ID3D11Device> make_d3d11_device() {
 		D3D_FEATURE_LEVEL_9_3,	D3D_FEATURE_LEVEL_9_2,	D3D_FEATURE_LEVEL_9_1};
 
 	THROW_IF_FAILED_MSG(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-										  d3d_feature_levels.data(),
-										  gsl::narrow<std::uint32_t>(d3d_feature_levels.size()), D3D11_SDK_VERSION,
-										  std::out_ptr(device), nullptr, nullptr),
+										  d3d_feature_levels.data(), wil::safe_cast<UINT>(d3d_feature_levels.size()),
+										  D3D11_SDK_VERSION, std::out_ptr(device), nullptr, nullptr),
 						"Direct3D 11 hardware device could not be created");
 
 	return device;
@@ -391,11 +391,11 @@ namespace {
  * \brief Adds an output stream to the sink writer.
  * \return The stream index assigned by the sink writer.
  */
-std::uint32_t configure_output(IMFSinkWriter &sink_writer, IMFMediaType &output_media_type) {
+DWORD configure_output(IMFSinkWriter &sink_writer, IMFMediaType &output_media_type) {
 	DWORD stream_index{};
 	THROW_IF_FAILED(sink_writer.AddStream(&output_media_type, &stream_index));
 
-	return gsl::narrow<std::uint32_t>(stream_index);
+	return stream_index;
 }
 
 } // namespace
@@ -446,7 +446,7 @@ namespace {
  * \brief Sets the video input media type and encoder attributes:
  * quality-based rate control, CABAC for H.264, QVBA for VC-1.
  */
-void configure_video_input(IMFSinkWriter &sink_writer, std::uint32_t index, video_quality_value quality,
+void configure_video_input(IMFSinkWriter &sink_writer, DWORD index, video_quality_value quality,
 						   const winrt::guid &output_video_format, IMFMediaType &input_video_media_type) {
 	wil::com_ptr<IMFAttributes> encoder_attributes{};
 	// Capacity covers the widest branch: H.264 sets five
@@ -478,7 +478,7 @@ void configure_video_input(IMFSinkWriter &sink_writer, std::uint32_t index, vide
 /**
  * \brief Sets the audio input media type, with QVBA attributes for WMA.
  */
-void configure_audio_input(IMFSinkWriter &sink_writer, std::uint32_t index, video_quality_value quality,
+void configure_audio_input(IMFSinkWriter &sink_writer, DWORD index, video_quality_value quality,
 						   container_kind container, IMFMediaType &input_audio_media_type) {
 	wil::com_ptr<IMFAttributes> encoder_attributes{};
 
@@ -495,10 +495,9 @@ void configure_audio_input(IMFSinkWriter &sink_writer, std::uint32_t index, vide
  * \brief Adds and configures the video stream.
  * \return The stream index assigned by the sink writer.
  */
-std::uint32_t configure_video_stream(IMFSinkWriter &sink_writer, video_quality_value quality,
-									 IMFMediaType &input_media_type, IMFMediaType &output_media_type,
-									 const winrt::guid &output_video_format) {
-	const std::uint32_t index{configure_output(sink_writer, output_media_type)};
+DWORD configure_video_stream(IMFSinkWriter &sink_writer, video_quality_value quality, IMFMediaType &input_media_type,
+							 IMFMediaType &output_media_type, const winrt::guid &output_video_format) {
+	const DWORD index{configure_output(sink_writer, output_media_type)};
 	configure_video_input(sink_writer, index, quality, output_video_format, input_media_type);
 	return index;
 }
@@ -507,10 +506,9 @@ std::uint32_t configure_video_stream(IMFSinkWriter &sink_writer, video_quality_v
  * \brief Adds and configures the audio stream.
  * \return The stream index assigned by the sink writer.
  */
-std::uint32_t configure_audio_stream(IMFSinkWriter &sink_writer, video_quality_value quality,
-									 IMFMediaType &input_media_type, IMFMediaType &output_media_type,
-									 container_kind container) {
-	const std::uint32_t index{configure_output(sink_writer, output_media_type)};
+DWORD configure_audio_stream(IMFSinkWriter &sink_writer, video_quality_value quality, IMFMediaType &input_media_type,
+							 IMFMediaType &output_media_type, container_kind container) {
+	const DWORD index{configure_output(sink_writer, output_media_type)};
 	configure_audio_input(sink_writer, index, quality, container, input_media_type);
 	return index;
 }
@@ -545,8 +543,8 @@ void configure_streams(IMFSinkWriter &sink_writer, video_quality_value quality, 
 /**
  * \brief Implementation of make_media_buffer; see the interface.
  */
-wil::com_ptr<IMFMediaBuffer> make_media_buffer(IMFMediaType &input_media_type, mf_time duration,
-											   std::uint32_t minimum_length, std::uint32_t minimum_alignment) {
+wil::com_ptr<IMFMediaBuffer> make_media_buffer(IMFMediaType &input_media_type, mf_time duration, DWORD minimum_length,
+											   DWORD minimum_alignment) {
 	wil::com_ptr<IMFMediaBuffer> buffer{};
 	THROW_IF_FAILED(MFCreateMediaBufferFromMediaType(&input_media_type, duration.count(), minimum_length,
 													 minimum_alignment, std::out_ptr(buffer)));
