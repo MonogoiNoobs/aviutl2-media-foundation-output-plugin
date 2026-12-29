@@ -72,7 +72,7 @@ void log_caught_exception(std::wstring_view operation) noexcept {
 		throw;
 	} catch (const wil::ResultException& failed) {
 		try {
-			std::array<wchar_t, 2048> message{};
+			std::array<WCHAR, sizeof(WCHAR) * 1024> message{};
 			wil::GetFailureLogString(message.data(), message.size(), failed.GetFailureInfo());
 			logger->error(logger, std::format(L"{} failed. {}", operation, message.data()).data());
 		} catch (...) {}
