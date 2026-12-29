@@ -20,7 +20,6 @@ import std;
 
 import mfoutput.media_types;
 
-
 namespace mfoutput::configure {
 
 export {
@@ -30,10 +29,10 @@ export {
 	 * Each key selects the project-file parameter name and the default
 	 * value at compile time; the underlying type is the stored type.
 	 */
-	enum struct video_quality: std::int32_t {};
-	enum struct audio_bit_rate: std::int32_t {};
-	enum struct prefers_hevc: bool {};
-	enum struct is_accelerated: bool {};
+	enum struct video_quality : std::int32_t {};
+	enum struct audio_bit_rate : std::int32_t {};
+	enum struct prefers_hevc : bool {};
+	enum struct is_accelerated : bool {};
 
 	/**
 	 * \brief Encoder settings shared by the dialog, persistence, and output.
@@ -44,10 +43,10 @@ export {
 	 * is_accelerated enables the D3D11 hardware transform path.
 	 */
 	struct output_configuration {
-		media_types::video_quality_value video_quality{ 70 };
-		media_types::audio_bit_rate_choice audio_bit_rate{ media_types::audio_bit_rate_choice::kbps_192 };
-		std::underlying_type<prefers_hevc>::type prefers_hevc{ false };
-		std::underlying_type<is_accelerated>::type is_accelerated{ false };
+		media_types::video_quality_value video_quality{70};
+		media_types::audio_bit_rate_choice audio_bit_rate{media_types::audio_bit_rate_choice::kbps_192};
+		std::underlying_type<prefers_hevc>::type prefers_hevc{false};
+		std::underlying_type<is_accelerated>::type is_accelerated{false};
 	};
 
 	/**
@@ -62,13 +61,10 @@ export {
 	 * \return True when the edited copy was committed (OK), false
 	 *         when it was discarded (Cancel).
 	 * \throws std::system_error When the dialog cannot be shown or a
- *         dialog control fails; Cancel is not an error.
+	 *         dialog control fails; Cancel is not an error.
 	 */
-	bool open_dialog(
-		output_configuration& config,
-		gsl::strict_not_null<HWND> window,
-		gsl::strict_not_null<HINSTANCE> instance
-	);
+	bool open_dialog(output_configuration &config, gsl::strict_not_null<HWND> window,
+					 gsl::strict_not_null<HINSTANCE> instance);
 
 	/**
 	 * \brief Loads the settings from the project file into \p config.
@@ -85,14 +81,13 @@ export {
 	 * \param config Configuration to fill.
 	 * \param project_file Host project-file accessor.
 	 */
-	void load(output_configuration& config, PROJECT_FILE const& project_file);
+	void load(output_configuration &config, PROJECT_FILE const &project_file);
 	/**
 	 * \brief Stores \p config into the project file under the same
 	 * keys load reads, as decimal strings.
 	 * \param config Configuration to store.
 	 * \param project_file Host project-file accessor.
 	 */
-	void store(const output_configuration& config, PROJECT_FILE& project_file);
+	void store(const output_configuration &config, PROJECT_FILE &project_file);
 }
-}
-
+} // namespace mfoutput::configure

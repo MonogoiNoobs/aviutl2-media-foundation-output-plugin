@@ -16,7 +16,6 @@ export module mfoutput.frame_conversion;
 
 import std;
 
-
 namespace mfoutput::frame_conversion {
 
 export {
@@ -27,10 +26,7 @@ export {
 	 * \brief Destination buffer layout for copy_frame: packed YUY2,
 	 * or NV12 planes the YUY2 frame is deinterleaved into.
 	 */
-	enum struct pixel_format {
-		yuy2,
-		nv12
-	};
+	enum struct pixel_format { yuy2, nv12 };
 
 	/**
 	 * \brief Video frame size in pixels.
@@ -46,7 +42,7 @@ export {
 	 * The caller guarantees the storage is alive and that large; this
 	 * only starts the byte lifetimes for the span.
 	 */
-	writable_byte_span to_byte_span(gsl::strict_not_null<void*> begin, std::size_t size);
+	writable_byte_span to_byte_span(gsl::strict_not_null<void *> begin, std::size_t size);
 
 	/**
 	 * \brief Deinterleaves one YUY2 row into a plane row.
@@ -58,12 +54,9 @@ export {
 	 *         than 0 or 1, or overlapping rows.
 	 * \throws overflow_error When 2 * \p width overflows.
 	 */
-	__declspec(noalias) __declspec(spectre(nomitigation)) void deinterleave_row(
-		gsl::strict_not_null<const unsigned char* __restrict> src_row,
-		gsl::strict_not_null<unsigned char* __restrict> dest_row,
-		std::size_t width,
-		std::size_t offset
-	);
+	__declspec(noalias) __declspec(spectre(nomitigation)) void
+	deinterleave_row(gsl::strict_not_null<const unsigned char *__restrict> src_row,
+					 gsl::strict_not_null<unsigned char *__restrict> dest_row, std::size_t width, std::size_t offset);
 
 	/**
 	 * \brief Copies one YUY2 frame into the locked 2D buffer.
@@ -76,13 +69,13 @@ export {
 	 * \throws out_of_range When a plane would leave
 	 *         the locked buffer.
 	 */
-	void copy_frame(frame_size size, IMFMediaBuffer& buffer, byte_span pixels, pixel_format destination_format);
+	void copy_frame(frame_size size, IMFMediaBuffer &buffer, byte_span pixels, pixel_format destination_format);
 
 	/**
 	 * \brief Copies PCM bytes into the locked media buffer.
 	 * \throws out_of_range When the buffer is smaller than \p pcm.
 	 */
-	void copy_wave(IMFMediaBuffer& buffer, byte_span pcm);
+	void copy_wave(IMFMediaBuffer &buffer, byte_span pcm);
 }
 
-}
+} // namespace mfoutput::frame_conversion

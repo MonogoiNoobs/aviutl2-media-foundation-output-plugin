@@ -35,7 +35,6 @@ export module mfoutput.media_types;
 
 import std;
 
-
 namespace mfoutput::media_types {
 
 export {
@@ -45,30 +44,19 @@ export {
 	 * The choice is the caller's: hardware failure throws like any
 	 * other failure here, with no fallback to the software path.
 	 */
-	enum struct acceleration {
-		software,
-		hardware
-	};
+	enum struct acceleration { software, hardware };
 
 	/**
 	 * \brief Output container family: MP4 (AAC/H.264/HEVC) or ASF
 	 * (WMA/VC-1). An unknown extension is treated as .mp4.
 	 */
-	enum struct container_kind {
-		mp4,
-		asf
-	};
+	enum struct container_kind { mp4, asf };
 
 	/**
 	 * \brief Audio bit rate choices; the enumerator value is the stored
 	 * index and the dialog combo-box position.
 	 */
-	enum struct audio_bit_rate_choice {
-		kbps_96,
-		kbps_128,
-		kbps_160,
-		kbps_192
-	};
+	enum struct audio_bit_rate_choice { kbps_96, kbps_128, kbps_160, kbps_192 };
 
 	/**
 	 * \brief Bit rate of a choice in kbps; the one place the
@@ -83,17 +71,15 @@ export {
 	 * construction; this is the one place the range is spelled out.
 	 */
 	struct video_quality_value {
-		static constexpr std::int32_t minimum{ 1 };
-		static constexpr std::int32_t maximum{ 100 };
+		static constexpr std::int32_t minimum{1};
+		static constexpr std::int32_t maximum{100};
 		std::uint32_t value;
 
-		template<std::integral Value>
-		constexpr explicit video_quality_value(Value quality) noexcept:
-			value{
-				std::cmp_less(quality, minimum) ? static_cast<std::uint32_t>(minimum) :
-				std::cmp_greater(quality, maximum) ? static_cast<std::uint32_t>(maximum) :
-				static_cast<std::uint32_t>(quality)
-			} {}
+		template <std::integral Value>
+		constexpr explicit video_quality_value(Value quality) noexcept
+			: value{std::cmp_less(quality, minimum)		 ? static_cast<std::uint32_t>(minimum)
+					: std::cmp_greater(quality, maximum) ? static_cast<std::uint32_t>(maximum)
+														 : static_cast<std::uint32_t>(quality)} {}
 	};
 
 	/**
@@ -165,44 +151,36 @@ export {
 	/**
 	 * \brief Duration of one frame at the media type frame rate.
 	 */
-	[[nodiscard]] mf_time get_average_time_per_frame(IMFMediaType& media_type);
+	[[nodiscard]] mf_time get_average_time_per_frame(IMFMediaType &media_type);
 
 	/**
 	 * \brief Builds the input media types for the media actually present.
 	 */
-	[[nodiscard]] media_stream_set make_input_media_types(
-		std::optional<video_input> video,
-		std::optional<audio_input> audio,
-		acceleration acceleration_mode,
-		container_kind container
-	);
+	[[nodiscard]] media_stream_set make_input_media_types(std::optional<video_input> video,
+														  std::optional<audio_input> audio,
+														  acceleration acceleration_mode, container_kind container);
 
 	/**
 	 * \brief Builds the encoded video output media type matching the input.
 	 */
-	[[nodiscard]] wil::com_ptr<IMFMediaType> make_video_output_media_type(
-		IMFMediaType& input_media_type,
-		const winrt::guid& output_video_format,
-		LOG_HANDLE& logger
-	);
+	[[nodiscard]] wil::com_ptr<IMFMediaType> make_video_output_media_type(IMFMediaType &input_media_type,
+																		  const winrt::guid &output_video_format,
+																		  LOG_HANDLE &logger);
 
 	/**
 	 * \brief Builds the encoded audio output media type: WMA for ASF,
 	 * AAC otherwise. \p output_bit_rate selects the kbps choice.
 	 */
-	[[nodiscard]] wil::com_ptr<IMFMediaType> make_audio_output_media_type(
-		IMFMediaType& input_media_type,
-		audio_bit_rate_choice output_bit_rate,
-		container_kind container
-	);
+	[[nodiscard]] wil::com_ptr<IMFMediaType> make_audio_output_media_type(IMFMediaType &input_media_type,
+																		  audio_bit_rate_choice output_bit_rate,
+																		  container_kind container);
 
 	/**
 	 * \brief A temporary file path: \p prefix, a fresh GUID, and
 	 * the .tmp suffix, in \p directory.
 	 */
-	[[nodiscard]] std::filesystem::path make_temp_path(
-		const std::filesystem::path& directory, std::wstring_view prefix
-	);
+	[[nodiscard]] std::filesystem::path make_temp_path(const std::filesystem::path &directory,
+													   std::wstring_view prefix);
 
 	/**
 	 * \brief Sink writer writing to a temporary file, with the byte
@@ -213,27 +191,22 @@ export {
 		wil::com_ptr<IMFByteStream> byte_stream;
 		std::filesystem::path temp_path;
 
-		sink_writer_target(
-			wil::com_ptr<IMFSinkWriter> sink_writer_in,
-			wil::com_ptr<IMFByteStream> byte_stream_in,
-			std::filesystem::path temp_path_in
-		) noexcept:
-			sink_writer{ std::move(sink_writer_in) },
-			byte_stream{ std::move(byte_stream_in) },
-			temp_path{ std::move(temp_path_in) } {}
+		sink_writer_target(wil::com_ptr<IMFSinkWriter> sink_writer_in, wil::com_ptr<IMFByteStream> byte_stream_in,
+						   std::filesystem::path temp_path_in) noexcept
+			: sink_writer{std::move(sink_writer_in)}, byte_stream{std::move(byte_stream_in)},
+			  temp_path{std::move(temp_path_in)} {}
 
-		sink_writer_target(const sink_writer_target&) = delete;
-		sink_writer_target& operator=(const sink_writer_target&) = delete;
+		sink_writer_target(const sink_writer_target &) = delete;
+		sink_writer_target &operator=(const sink_writer_target &) = delete;
 
 		// Moving transfers the removal duty: the source temp_path is
 		// emptied so only the destination owner deletes the file.
-		sink_writer_target(sink_writer_target&& other) noexcept:
-			sink_writer{ std::move(other.sink_writer) },
-			byte_stream{ std::move(other.byte_stream) },
-			temp_path{ std::move(other.temp_path) } {
+		sink_writer_target(sink_writer_target &&other) noexcept
+			: sink_writer{std::move(other.sink_writer)}, byte_stream{std::move(other.byte_stream)},
+			  temp_path{std::move(other.temp_path)} {
 			other.temp_path.clear();
 		}
-		sink_writer_target& operator=(sink_writer_target&& other) noexcept {
+		sink_writer_target &operator=(sink_writer_target &&other) noexcept {
 			if (this != &other) {
 				sink_writer = std::move(other.sink_writer);
 				byte_stream = std::move(other.byte_stream);
@@ -248,12 +221,9 @@ export {
 	 * \brief Creates the sink writer writing to a temporary file; the
 	 * output name only selects the container type.
 	 */
-	[[nodiscard]] sink_writer_target make_sink_writer(
-		wil::nonnull_zwstring_view output_name,
-		acceleration acceleration_mode,
-		IMFSinkWriterCallback& callback,
-		LOG_HANDLE& logger
-	);
+	[[nodiscard]] sink_writer_target make_sink_writer(wil::nonnull_zwstring_view output_name,
+													  acceleration acceleration_mode, IMFSinkWriterCallback &callback,
+													  LOG_HANDLE &logger);
 
 	/**
 	 * \brief Configures whichever of the video and audio streams exist,
@@ -263,15 +233,10 @@ export {
 	 * video encoder, and it drives the audio encoder only for ASF
 	 * (WMA quality VBR); AAC audio ignores it.
 	 */
-	void configure_streams(
-		IMFSinkWriter& sink_writer,
-		video_quality_value quality,
-		media_stream_set& streams,
-		const std::optional<wil::com_ptr<IMFMediaType>>& output_video_media_type,
-		const std::optional<wil::com_ptr<IMFMediaType>>& output_audio_media_type,
-		const std::optional<winrt::guid>& output_video_format,
-		container_kind container
-	);
+	void configure_streams(IMFSinkWriter &sink_writer, video_quality_value quality, media_stream_set &streams,
+						   const std::optional<wil::com_ptr<IMFMediaType>> &output_video_media_type,
+						   const std::optional<wil::com_ptr<IMFMediaType>> &output_audio_media_type,
+						   const std::optional<winrt::guid> &output_video_format, container_kind container);
 
 	/**
 	 * \brief Allocates a media buffer sized from the input media type.
@@ -281,12 +246,9 @@ export {
 	 * (an MF alignment constant) are lower bounds passed through to
 	 * MFCreateMediaBufferFromMediaType.
 	 */
-	[[nodiscard]] wil::com_ptr<IMFMediaBuffer> make_media_buffer(
-		IMFMediaType& input_media_type,
-		mf_time duration,
-		std::uint32_t minimum_length = 0,
-		std::uint32_t minimum_alignment = MF_32_BYTE_ALIGNMENT
-	);
+	[[nodiscard]] wil::com_ptr<IMFMediaBuffer>
+	make_media_buffer(IMFMediaType &input_media_type, mf_time duration, std::uint32_t minimum_length = 0,
+					  std::uint32_t minimum_alignment = MF_32_BYTE_ALIGNMENT);
 }
 
-}
+} // namespace mfoutput::media_types

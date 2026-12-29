@@ -21,13 +21,12 @@
 import std;
 import mfoutput;
 
-
 namespace {
 
 /**
  * \brief Host logger, set by InitializeLogger before any output.
  */
-LOG_HANDLE* aviutl_logger{ nullptr };
+LOG_HANDLE *aviutl_logger{nullptr};
 /**
  * \brief Shared configuration owned here; the plugin callbacks carry
  * no user data, so the state lives in static storage at the entry
@@ -52,8 +51,9 @@ static_assert(std::is_nothrow_copy_constructible_v<mfoutput::configure::output_c
  * one when no project load has filled it yet.
  */
 mfoutput::configure::output_configuration snapshot_config() noexcept {
-	auto lock{ config_srwlock.lock_exclusive() };
-	if (not config.has_value()) config.emplace();
+	auto lock{config_srwlock.lock_exclusive()};
+	if (not config.has_value())
+		config.emplace();
 	return *config;
 }
 
@@ -66,26 +66,28 @@ mfoutput::configure::output_configuration snapshot_config() noexcept {
  * never throws out of here, and a missing logger stays silent.
  */
 void log_caught_exception(std::wstring_view operation) noexcept {
-	LOG_HANDLE* const logger{ aviutl_logger };
-	if (logger == nullptr) return;
+	LOG_HANDLE *const logger{aviutl_logger};
+	if (logger == nullptr)
+		return;
 	try {
 		throw;
-	} catch (const wil::ResultException& failed) {
+	} catch (const wil::ResultException &failed) {
 		try {
 			std::array<WCHAR, sizeof(WCHAR) * 1024> message{};
 			wil::GetFailureLogString(message.data(), message.size(), failed.GetFailureInfo());
 			logger->error(logger, std::format(L"{} failed. {}", operation, message.data()).data());
-		} catch (...) {}
-	} catch (const std::exception& failed) {
+		} catch (...) {
+		}
+	} catch (const std::exception &failed) {
 		try {
-			logger->error(
-				logger, std::format(L"{} failed. {}", operation, winrt::to_hstring(failed.what())).data()
-			);
-		} catch (...) {}
+			logger->error(logger, std::format(L"{} failed. {}", operation, winrt::to_hstring(failed.what())).data());
+		} catch (...) {
+		}
 	} catch (...) {
 		try {
 			logger->error(logger, std::format(L"{} failed with an unexpected error.", operation).data());
-		} catch (...) {}
+		} catch (...) {
+		}
 	}
 }
 
@@ -93,9 +95,9 @@ void log_caught_exception(std::wstring_view operation) noexcept {
  * \brief OUTPUT_PLUGIN_TABLE output callback; rejects null state and
  * forwards to mfoutput::output_file.
  */
-[[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-bool output(OUTPUT_INFO* output_info) noexcept {
-	if (output_info == nullptr or aviutl_logger == nullptr) return false;
+[[gsl::suppress("con.3", justification : "Required by OUTPUT_INFO")]] bool output(OUTPUT_INFO *output_info) noexcept {
+	if (output_info == nullptr or aviutl_logger == nullptr)
+		return false;
 	return mfoutput::output_file(*output_info, snapshot_config(), *aviutl_logger);
 }
 
@@ -103,11 +105,12 @@ bool output(OUTPUT_INFO* output_info) noexcept {
  * \brief OUTPUT_PLUGIN_TABLE configuration callback; shows the dialog.
  */
 bool open_configuration_dialog(HWND window, HINSTANCE instance) noexcept {
-	if (window == nullptr or instance == nullptr) return false;
+	if (window == nullptr or instance == nullptr)
+		return false;
 	try {
-		mfoutput::configure::output_configuration edited{ snapshot_config() };
-		if (mfoutput::configure::open_dialog(edited, gsl::strict_not_null{ window }, gsl::strict_not_null{ instance })) {
-			auto lock{ config_srwlock.lock_exclusive() };
+		mfoutput::configure::output_configuration edited{snapshot_config()};
+		if (mfoutput::configure::open_dialog(edited, gsl::strict_not_null{window}, gsl::strict_not_null{instance})) {
+			auto lock{config_srwlock.lock_exclusive()};
 			config = edited;
 		}
 		return true;
@@ -120,13 +123,14 @@ bool open_configuration_dialog(HWND window, HINSTANCE instance) noexcept {
 /**
  * \brief OUTPUT_PLUGIN_TABLE callback loading the project settings.
  */
-[[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
-	if (project_file == nullptr) return false;
+[[gsl::suppress("con.3", justification : "Required by OUTPUT_INFO")]] bool
+load_project_configuration(PROJECT_FILE *project_file) noexcept {
+	if (project_file == nullptr)
+		return false;
 	try {
 		mfoutput::configure::output_configuration loaded{};
 		mfoutput::configure::load(loaded, *project_file);
-		auto lock{ config_srwlock.lock_exclusive() };
+		auto lock{config_srwlock.lock_exclusive()};
 		config = loaded;
 		return true;
 	} catch (...) {
@@ -138,9 +142,10 @@ bool load_project_configuration(PROJECT_FILE* project_file) noexcept {
 /**
  * \brief OUTPUT_PLUGIN_TABLE callback storing the project settings.
  */
-[[gsl::suppress("con.3", justification: "Required by OUTPUT_INFO")]]
-bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
-	if (project_file == nullptr) return false;
+[[gsl::suppress("con.3", justification : "Required by OUTPUT_INFO")]] bool
+store_project_configuration(PROJECT_FILE *project_file) noexcept {
+	if (project_file == nullptr)
+		return false;
 	try {
 		mfoutput::configure::store(snapshot_config(), *project_file);
 		return true;
@@ -150,7 +155,7 @@ bool store_project_configuration(PROJECT_FILE* project_file) noexcept {
 	}
 }
 
-}
+} // namespace
 
 /**
  * \brief DLL entry point; forwards to WIL.
@@ -161,30 +166,31 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
 }
 
 extern "C" {
-	/**
-	 * \brief Host entry point receiving the logger handle.
-	 */
-	__declspec(dllexport) void InitializeLogger(LOG_HANDLE* logger) noexcept {
-		aviutl_logger = logger;
-	}
+/**
+ * \brief Host entry point receiving the logger handle.
+ */
+__declspec(dllexport) void InitializeLogger(LOG_HANDLE *logger) noexcept { aviutl_logger = logger; }
 
-	/**
-	 * \brief Host entry point returning the static output plugin table:
-	 * MP4/M4A and WMV/WMA output with project configuration.
-	 */
-	__declspec(dllexport) const OUTPUT_PLUGIN_TABLE* GetOutputPluginTable() noexcept {
-		static constexpr OUTPUT_PLUGIN_TABLE output_plugin_table{
-			.flag = OUTPUT_PLUGIN_TABLE::FLAG_VIDEO bitor OUTPUT_PLUGIN_TABLE::FLAG_AUDIO bitor OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG,
-			.name = L"Media Foundation 出力",
-			.filefilter = L"MP4 (*.mp4; *.m4a)\0" "*.mp4;*.m4a\0"
-				"Advanced Systems Format (*.wmv; *.wma)\0" "*.wmv;*.wma\0",
-			.information = L"MFOutput.auo2 (github.com/MonogoiNoobs)",
-			.func_output = output,
-			.func_config = open_configuration_dialog,
-			.func_get_config_text = nullptr,
-			.func_load_project_config = load_project_configuration,
-			.func_save_project_config = store_project_configuration,
-		};
-		return &output_plugin_table;
-	}
+/**
+ * \brief Host entry point returning the static output plugin table:
+ * MP4/M4A and WMV/WMA output with project configuration.
+ */
+__declspec(dllexport) const OUTPUT_PLUGIN_TABLE *GetOutputPluginTable() noexcept {
+	static constexpr OUTPUT_PLUGIN_TABLE output_plugin_table{
+		.flag = OUTPUT_PLUGIN_TABLE::FLAG_VIDEO bitor OUTPUT_PLUGIN_TABLE::FLAG_AUDIO bitor
+				OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG,
+		.name = L"Media Foundation 出力",
+		.filefilter = L"MP4 (*.mp4; *.m4a)\0"
+					  "*.mp4;*.m4a\0"
+					  "Advanced Systems Format (*.wmv; *.wma)\0"
+					  "*.wmv;*.wma\0",
+		.information = L"MFOutput.auo2 (github.com/MonogoiNoobs)",
+		.func_output = output,
+		.func_config = open_configuration_dialog,
+		.func_get_config_text = nullptr,
+		.func_load_project_config = load_project_configuration,
+		.func_save_project_config = store_project_configuration,
+	};
+	return &output_plugin_table;
+}
 }

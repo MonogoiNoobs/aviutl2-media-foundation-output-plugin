@@ -10,7 +10,6 @@ export module mfoutput.mp4_fast_start;
 
 import std;
 
-
 namespace mfoutput::mp4_fast_start {
 
 export {
@@ -25,7 +24,7 @@ export {
 	 *         when it already was. On failure the original file is
 	 *         left untouched.
 	 */
-	bool relocate_moov_before_mdat(const std::filesystem::path& path) noexcept;
+	bool relocate_moov_before_mdat(const std::filesystem::path &path) noexcept;
 }
 
-}
+} // namespace mfoutput::mp4_fast_start

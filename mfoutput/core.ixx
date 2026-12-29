@@ -41,11 +41,8 @@ export {
 	 *            Non-const because the SDK callbacks take LOG_HANDLE*.
 	 * \return True when the file was written and finalized.
 	 */
-	bool output_file(
-		const OUTPUT_INFO& output_info,
-		const configure::output_configuration& configuration,
-		LOG_HANDLE& logger
-	) noexcept;
+	bool output_file(const OUTPUT_INFO &output_info, const configure::output_configuration &configuration,
+					 LOG_HANDLE &logger) noexcept;
 }
 
-}
+} // namespace mfoutput

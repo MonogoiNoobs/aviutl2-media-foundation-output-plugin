@@ -18,7 +18,9 @@ Visual Studio. Source files use CRLF line endings.
 
 Build `MFOutput.slnx` in Visual Studio (x64). The main project runs
 Microsoft Code Analysis (`AllRules.ruleset`) on build; keep it at zero
-warnings. `.clang-tidy` is present but clang-tidy is not enabled:
+warnings. Formatting is decided by `.clang-format` (LLVM-based); run
+clang-format instead of matching style by hand. `.clang-tidy` is present
+but clang-tidy is not enabled:
 build-time clang-tidy cannot read MSVC module interfaces (`.ifc`)
 for `import std;`, so do not wire it into the build.
 
