@@ -85,7 +85,7 @@ std::vector<mp4_box> read_top_level_boxes(std::ifstream &input, std::uint64_t fi
 			"type.1",
 			justification : "istream reads into a char buffer; the header bytes are parsed as unsigned char")]] input
 			.read(reinterpret_cast<char *>(header.data()), 8);
-		if (not input)
+		if (input.fail())
 			break;
 
 		std::uint64_t size{read_be<std::uint32_t>(gsl::span{header}.first<sizeof(std::uint32_t)>())};
@@ -94,7 +94,7 @@ std::vector<mp4_box> read_top_level_boxes(std::ifstream &input, std::uint64_t fi
 			[[gsl::suppress("type.1", justification : "istream reads into a char buffer; the header bytes are parsed "
 													  "as unsigned char")]] input
 				.read(reinterpret_cast<char *>(gsl::span{header}.subspan<8, sizeof(std::uint64_t)>().data()), 8);
-			if (not input)
+			if (input.fail())
 				break;
 			size = read_be<std::uint64_t>(gsl::span{header}.subspan<8, sizeof(std::uint64_t)>());
 			header_size = 16;

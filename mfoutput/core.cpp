@@ -708,9 +708,9 @@ bool output_file(const OUTPUT_INFO &output_info, const configure::output_configu
 		{
 			const DWORD output_attributes{GetFileAttributesW(request.savefile.c_str())};
 			if (output_attributes != INVALID_FILE_ATTRIBUTES) {
-				if ((output_attributes bitand FILE_ATTRIBUTE_DIRECTORY) != 0)
+				if (WI_IsFlagSet(output_attributes, FILE_ATTRIBUTE_DIRECTORY))
 					throw std::runtime_error{"The output path is a directory."};
-				if ((output_attributes bitand FILE_ATTRIBUTE_READONLY) != 0)
+				if (WI_IsFlagSet(output_attributes, FILE_ATTRIBUTE_READONLY))
 					throw std::runtime_error{"The output file is read-only."};
 			}
 			const std::filesystem::path output_directory{std::filesystem::path{request.savefile}.parent_path()};
@@ -867,7 +867,7 @@ bool output_file(const OUTPUT_INFO &output_info, const configure::output_configu
 			// The failure log string carries the error code and the
 			// throw location; read it wide instead of through what(),
 			// which converts it to the ANSI code page.
-			std::array<WCHAR, sizeof(WCHAR) * 1024> message{};
+			std::array<WCHAR, 2048> message{};
 			wil::GetFailureLogString(message.data(), message.size(), failed.GetFailureInfo());
 			logger.error(&logger, message.data());
 		} catch (...) {
