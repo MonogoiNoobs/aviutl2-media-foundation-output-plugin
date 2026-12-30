@@ -402,8 +402,8 @@ bool extension_equals(const std::filesystem::path &extension, std::wstring_view 
 output_request::output_request(const OUTPUT_INFO &info)
 	: info{info}, savefile{checked_savefile(info.savefile ? wil::nonnull_zwstring_view{info.savefile}
 														  : wil::nonnull_zwstring_view{})},
-	  extension{savefile.extension()}, has_video{std::cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_VIDEO, 0)},
-	  has_audio{std::cmp_not_equal(info.flag bitand OUTPUT_INFO::FLAG_AUDIO, 0)},
+	  extension{savefile.extension()}, has_video{WI_IsFlagSet(info.flag, OUTPUT_INFO::FLAG_VIDEO)},
+	  has_audio{WI_IsFlagSet(info.flag, OUTPUT_INFO::FLAG_AUDIO)},
 	  is_audio_extension{extension_equals(extension, L".wma") or extension_equals(extension, L".m4a")},
 	  is_asf{extension_equals(extension, L".wmv") or extension_equals(extension, L".wma")},
 	  // An unknown extension is treated as .mp4.

@@ -177,8 +177,9 @@ __declspec(dllexport) void InitializeLogger(LOG_HANDLE *logger) noexcept { aviut
  */
 __declspec(dllexport) const OUTPUT_PLUGIN_TABLE *GetOutputPluginTable() noexcept {
 	static constexpr OUTPUT_PLUGIN_TABLE output_plugin_table{
-		.flag = OUTPUT_PLUGIN_TABLE::FLAG_VIDEO bitor OUTPUT_PLUGIN_TABLE::FLAG_AUDIO bitor
-				OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG,
+		.flag = WI_StaticAssertSingleBitSet(OUTPUT_PLUGIN_TABLE::FLAG_VIDEO) bitor
+				WI_StaticAssertSingleBitSet(OUTPUT_PLUGIN_TABLE::FLAG_AUDIO) bitor
+				WI_StaticAssertSingleBitSet(OUTPUT_PLUGIN_TABLE::FLAG_PROJECT_CONFIG),
 		.name = L"Media Foundation 出力",
 		.filefilter = L"MP4 (*.mp4; *.m4a)\0"
 					  "*.mp4;*.m4a\0"
