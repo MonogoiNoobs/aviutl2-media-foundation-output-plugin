@@ -201,7 +201,7 @@ bool copy_range(std::ifstream &input, std::ofstream &output, std::uint64_t begin
 		if (input.gcount() != gsl::narrow<std::streamsize>(chunk))
 			return false;
 		output.write(buffer.data(), gsl::narrow<std::streamsize>(chunk));
-		if (not output)
+		if (output.fail())
 			return false;
 		remaining -= chunk;
 	}
@@ -242,7 +242,7 @@ struct swap_cleanup {
 
 bool relocate_moov_before_mdat_impl(const std::filesystem::path &path) {
 	std::ifstream input{path, std::ios::binary};
-	if (not input)
+	if (input.fail())
 		return false;
 
 	const std::uint64_t file_size{std::filesystem::file_size(path)};
@@ -277,7 +277,7 @@ bool relocate_moov_before_mdat_impl(const std::filesystem::path &path) {
 	[[gsl::suppress("type.1",
 					justification : "istream reads into a char buffer; moov bytes are parsed as unsigned char")]] input
 		.read(reinterpret_cast<char *>(moov_data.data()), gsl::narrow<std::streamsize>(moov_data.size()));
-	if (not input)
+	if (input.fail())
 		return false;
 	if (not adjust_chunk_offsets(moov_data, moov->size, file_size))
 		return false;
@@ -290,8 +290,8 @@ bool relocate_moov_before_mdat_impl(const std::filesystem::path &path) {
 		return false;
 	swap_cleanup cleanup{path, temp_path, backup_path, true, false};
 	{
-		std::ofstream output{temp_path, std::ios::binary | std::ios::trunc};
-		if (not output)
+		std::ofstream output{temp_path, std::ios::binary bitor std::ios::trunc};
+		if (output.fail())
 			return false;
 		const bool ok{copy_range(input, output, 0,
 								 mdat->offset) and[&]{[[gsl::suppress(

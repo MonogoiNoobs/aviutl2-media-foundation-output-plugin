@@ -855,7 +855,7 @@ bool output_file(const OUTPUT_INFO &output_info, const configure::output_configu
 			// still only in cache.
 			const wil::unique_hfile staging_file{CreateFileW(staging_path.c_str(), GENERIC_WRITE, 0, nullptr,
 															 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr)};
-			THROW_LAST_ERROR_IF(not staging_file);
+			THROW_LAST_ERROR_IF(not staging_file.is_valid());
 			THROW_IF_WIN32_BOOL_FALSE(FlushFileBuffers(staging_file.get()));
 		}
 		THROW_IF_WIN32_BOOL_FALSE(MoveFileExW(staging_path.c_str(), request.savefile.c_str(),
@@ -867,7 +867,7 @@ bool output_file(const OUTPUT_INFO &output_info, const configure::output_configu
 			// The failure log string carries the error code and the
 			// throw location; read it wide instead of through what(),
 			// which converts it to the ANSI code page.
-			std::array<wchar_t, 2048> message{};
+			std::array<WCHAR, sizeof(WCHAR) * 1024> message{};
 			wil::GetFailureLogString(message.data(), message.size(), failed.GetFailureInfo());
 			logger.error(&logger, message.data());
 		} catch (...) {
