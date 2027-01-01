@@ -329,7 +329,7 @@ sink_writer_target make_sink_writer(wil::nonnull_zwstring_view output_name, acce
 		std::error_code ignored{};
 		std::filesystem::remove(temp_path, ignored);
 	})};
-	THROW_IF_FAILED_MSG(MFCreateSinkWriterFromURL(str_raw_ptr(output_name), byte_stream.get(),
+	THROW_IF_FAILED_MSG(MFCreateSinkWriterFromURL(output_name.c_str(), byte_stream.get(),
 												  sink_writer_attributes.get(), std::out_ptr(sink_writer)),
 						"Sink writer could not be created for the output file");
 

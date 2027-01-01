@@ -19,8 +19,8 @@ import std;
 namespace mfoutput::frame_conversion {
 
 export {
-	using writable_byte_span = gsl::span<unsigned char>;
-	using byte_span = gsl::span<const unsigned char>;
+	using writable_byte_span = gsl::span<std::byte>;
+	using byte_span = gsl::span<const std::byte>;
 
 	/**
 	 * \brief Destination buffer layout for copy_frame: packed YUY2,
@@ -55,8 +55,8 @@ export {
 	 * \throws overflow_error When 2 * \p width overflows.
 	 */
 	__declspec(noalias) __declspec(spectre(nomitigation)) void
-	deinterleave_row(gsl::strict_not_null<const unsigned char *__restrict> src_row,
-					 gsl::strict_not_null<unsigned char *__restrict> dest_row, std::size_t width, std::size_t offset);
+	deinterleave_row(gsl::strict_not_null<const std::byte *__restrict> src_row,
+					 gsl::strict_not_null<std::byte *__restrict> dest_row, std::size_t width, std::size_t offset);
 
 	/**
 	 * \brief Copies one YUY2 frame into the locked 2D buffer.

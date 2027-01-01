@@ -29,8 +29,10 @@ for `import std;`, so do not wire it into the build.
 - Boundary types match the API side (`BYTE*`, `LONG`, `INT_PTR`,
   `UINT`, `WPARAM`, `LPARAM`, `BOOL`, `LPVOID`, `LPCSTR`, `DWORD`,
   `WCHAR`); inside, use types with a width or meaning guarantee
-  (`unsigned char`, `std::int32_t`, `bool`, scoped enums instead of
-  `bool` parameters). Variable names carry meaning, not prefixes.
+  (`std::byte` for opaque frame/audio bytes, `unsigned char` for
+  bytes read as numbers, `std::int32_t`, `bool`, scoped enums
+  instead of `bool` parameters). Variable names carry meaning, not
+  prefixes.
 - Write `std::` explicitly; list own-module names with `using`
   declarations. Do not use `using namespace std;`.
 - Non-null NUL-terminated strings are received as

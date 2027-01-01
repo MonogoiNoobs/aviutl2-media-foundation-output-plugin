@@ -376,6 +376,15 @@ struct output_session {
 	bool write_audio(const output_request &request, std::int32_t sample, progress_reporting progress,
 					 LOG_HANDLE &logger);
 
+	/**
+	 * \brief Stamps and submits one filled sample.
+	 *
+	 * The ring ordinal is recorded only after WriteSample succeeds,
+	 * so the reuse gate names a sample the sink writer accepted.
+	 */
+	void submit_sample(sample_ring &ring, DWORD stream_index, IMFSample &sample, mf_time sample_time,
+					   mf_time sample_duration, std::int64_t ordinal) const;
+
 	void end_video_segment();
 	void end_audio_segment();
 
@@ -533,6 +542,14 @@ std::int64_t checked_product(std::int64_t lhs, std::int64_t rhs) {
 	return lhs * rhs;
 }
 
+void output_session::submit_sample(sample_ring &ring, DWORD stream_index, IMFSample &sample, mf_time sample_time,
+								   mf_time sample_duration, std::int64_t ordinal) const {
+	THROW_IF_FAILED(sample.SetSampleTime(sample_time.count()));
+	THROW_IF_FAILED(sample.SetSampleDuration(sample_duration.count()));
+	THROW_IF_FAILED(sink_writer->WriteSample(stream_index, &sample));
+	ring.mark_submitted(ordinal);
+}
+
 bool output_session::write_video(const output_request &request, std::int32_t frame, acceleration acceleration_mode) {
 	if (request.is_aborted())
 		return false;
@@ -551,10 +568,8 @@ bool output_session::write_video(const output_request &request, std::int32_t fra
 	frame_conversion::copy_frame({request.video_resolution.width, request.video_resolution.height}, *buffer, yuy2,
 								 acceleration_mode == acceleration::hardware ? pixel_format::nv12 : pixel_format::yuy2);
 
-	THROW_IF_FAILED(sample->SetSampleTime(checked_product(video_duration.count(), frame)));
-	THROW_IF_FAILED(sample->SetSampleDuration(video_duration.count()));
-	THROW_IF_FAILED(sink_writer->WriteSample(streams.video->index, sample.get()));
-	video_ring.mark_submitted(frame);
+	submit_sample(video_ring, streams.video->index, *sample,
+				  mf_time{checked_product(video_duration.count(), frame)}, video_duration, frame);
 	return true;
 }
 
@@ -616,10 +631,7 @@ bool output_session::write_audio(const output_request &request, std::int32_t sam
 	THROW_IF_FAILED(sample->GetBufferByIndex(0, std::out_ptr(buffer)));
 	frame_conversion::copy_wave(*buffer, audio_chunk);
 
-	THROW_IF_FAILED(sample->SetSampleTime(sample_time.count()));
-	THROW_IF_FAILED(sample->SetSampleDuration(sample_duration.count()));
-	THROW_IF_FAILED(sink_writer->WriteSample(audio_stream.index, sample.get()));
-	audio_ring.mark_submitted(audio_submitted);
+	submit_sample(audio_ring, audio_stream.index, *sample, sample_time, sample_duration, audio_submitted);
 	++audio_submitted;
 	return true;
 }

@@ -36,8 +36,8 @@ namespace {
  * Deliberately not the SIMD shuffle the implementation uses, so a
  * shared misunderstanding cannot cancel out.
  */
-std::vector<unsigned char> reference_row(const std::vector<unsigned char> &src, std::size_t width, std::size_t offset) {
-	std::vector<unsigned char> expected;
+std::vector<std::byte> reference_row(const std::vector<std::byte> &src, std::size_t width, std::size_t offset) {
+	std::vector<std::byte> expected;
 	expected.reserve(width);
 	for (const std::size_t column : std::views::iota(0uz, width))
 		expected.push_back(src.at(2 * column + offset));
@@ -45,14 +45,14 @@ std::vector<unsigned char> reference_row(const std::vector<unsigned char> &src, 
 }
 
 void check_deinterleave(std::size_t width, std::size_t offset) {
-	std::vector<unsigned char> src(2 * width);
+	std::vector<std::byte> src(2 * width);
 	for (const std::size_t index : std::views::iota(0uz, src.size()))
-		src.at(index) = static_cast<unsigned char>(index * 7 + 3);
+		src.at(index) = static_cast<std::byte>(index * 7 + 3);
 
-	std::vector<unsigned char> dest(width, 0xEE);
+	std::vector<std::byte> dest(width, std::byte{0xEE});
 	if (width > 0) {
-		deinterleave_row(gsl::make_strict_not_null<const unsigned char *__restrict>(src.data()),
-						 gsl::make_strict_not_null<unsigned char *__restrict>(dest.data()), width, offset);
+		deinterleave_row(gsl::make_strict_not_null<const std::byte *__restrict>(src.data()),
+						 gsl::make_strict_not_null<std::byte *__restrict>(dest.data()), width, offset);
 	}
 
 	Assert::IsTrue(dest == reference_row(src, width, offset),
@@ -161,10 +161,10 @@ wil::com_ptr<fake_2d_buffer> make_fake_buffer(std::size_t size, LONG stride) {
 	return buffer;
 }
 
-std::vector<unsigned char> make_yuy2(std::size_t width, std::size_t height) {
-	std::vector<unsigned char> pixels(2 * width * height);
+std::vector<std::byte> make_yuy2(std::size_t width, std::size_t height) {
+	std::vector<std::byte> pixels(2 * width * height);
 	for (const std::size_t index : std::views::iota(0uz, pixels.size()))
-		pixels.at(index) = static_cast<unsigned char>(index * 5 + 1);
+		pixels.at(index) = static_cast<std::byte>(index * 5 + 1);
 	return pixels;
 }
 
@@ -186,7 +186,8 @@ TEST_METHOD(CopyWave) {
 	THROW_IF_FAILED(MFStartup(MF_VERSION));
 	auto mf_cleanup{wil::scope_exit([] { MFShutdown(); })};
 
-	const std::array<unsigned char, 8> pcm{1, 2, 3, 4, 5, 6, 7, 8};
+	const std::array<std::byte, 8> pcm{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4},
+								   std::byte{5}, std::byte{6}, std::byte{7}, std::byte{8}};
 	const wil::com_ptr<IMFMediaBuffer> buffer{make_memory_buffer(16)};
 	copy_wave(*buffer, byte_span{pcm});
 
@@ -197,14 +198,15 @@ TEST_METHOD(CopyWave) {
 	auto unlock{wil::scope_exit([&] { buffer->Unlock(); })};
 
 	Assert::AreEqual(8ul, current_length, L"current length");
-	Assert::IsTrue(std::ranges::equal(std::span{begin, current_length}, pcm), L"bytes copied");
+	Assert::IsTrue(std::ranges::equal(std::as_bytes(std::span{begin, current_length}), pcm), L"bytes copied");
 }
 
 TEST_METHOD(CopyWaveTooSmallBuffer) {
 	THROW_IF_FAILED(MFStartup(MF_VERSION));
 	auto mf_cleanup{wil::scope_exit([] { MFShutdown(); })};
 
-	const std::array<unsigned char, 8> pcm{1, 2, 3, 4, 5, 6, 7, 8};
+	const std::array<std::byte, 8> pcm{std::byte{1}, std::byte{2}, std::byte{3}, std::byte{4},
+								   std::byte{5}, std::byte{6}, std::byte{7}, std::byte{8}};
 	const wil::com_ptr<IMFMediaBuffer> buffer{make_memory_buffer(4)};
 	Assert::ExpectException<std::out_of_range>([&] { copy_wave(*buffer, byte_span{pcm}); });
 }
@@ -212,13 +214,13 @@ TEST_METHOD(CopyFramePacked) {
 	const std::size_t width{4};
 	const std::size_t height{3};
 	const LONG stride{12};
-	const std::vector<unsigned char> pixels{make_yuy2(width, height)};
+	const std::vector<std::byte> pixels{make_yuy2(width, height)};
 	const wil::com_ptr<fake_2d_buffer> buffer{make_fake_buffer(gsl::narrow<std::size_t>(stride) * height, stride)};
 	copy_frame(frame_size{4, 3}, *buffer, byte_span{pixels}, pixel_format::yuy2);
 
 	for (const std::size_t row : std::views::iota(0uz, height))
 		for (const std::size_t column : std::views::iota(0uz, 2 * width))
-			Assert::AreEqual(static_cast<int>(pixels.at(row * 2 * width + column)),
+			Assert::AreEqual(std::to_integer<int>(pixels.at(row * 2 * width + column)),
 							 static_cast<int>(buffer->storage.at(row * gsl::narrow<std::size_t>(stride) + column)),
 							 L"packed byte");
 	Assert::AreEqual(0xEE, static_cast<int>(buffer->storage.at(2 * width)), L"stride padding untouched");
@@ -228,7 +230,7 @@ TEST_METHOD(CopyFrameNv12) {
 	const std::size_t width{4};
 	const std::size_t height{4};
 	const LONG stride{8};
-	const std::vector<unsigned char> pixels{make_yuy2(width, height)};
+	const std::vector<std::byte> pixels{make_yuy2(width, height)};
 	const wil::com_ptr<fake_2d_buffer> buffer{
 		make_fake_buffer(gsl::narrow<std::size_t>(stride) * (height + height / 2), stride)};
 	copy_frame(frame_size{4, 4}, *buffer, byte_span{pixels}, pixel_format::nv12);
@@ -237,19 +239,19 @@ TEST_METHOD(CopyFrameNv12) {
 	// the odd bytes of the even rows.
 	for (const std::size_t row : std::views::iota(0uz, height))
 		for (const std::size_t column : std::views::iota(0uz, width))
-			Assert::AreEqual(static_cast<int>(pixels.at(row * 2 * width + 2 * column)),
+			Assert::AreEqual(std::to_integer<int>(pixels.at(row * 2 * width + 2 * column)),
 							 static_cast<int>(buffer->storage.at(row * gsl::narrow<std::size_t>(stride) + column)),
 							 L"Y byte");
 	for (const std::size_t row : std::views::iota(0uz, height / 2))
 		for (const std::size_t column : std::views::iota(0uz, width))
 			Assert::AreEqual(
-				static_cast<int>(pixels.at(2 * row * 2 * width + 2 * column + 1)),
+				std::to_integer<int>(pixels.at(2 * row * 2 * width + 2 * column + 1)),
 				static_cast<int>(buffer->storage.at((height + row) * gsl::narrow<std::size_t>(stride) + column)),
 				L"UV byte");
 }
 
 TEST_METHOD(CopyFrameSizeMismatch) {
-	const std::vector<unsigned char> pixels{make_yuy2(4, 3)};
+	const std::vector<std::byte> pixels{make_yuy2(4, 3)};
 	const wil::com_ptr<fake_2d_buffer> buffer{make_fake_buffer(64, 12)};
 	Assert::ExpectException<std::invalid_argument>(
 		[&] { copy_frame(frame_size{4, 2}, *buffer, byte_span{pixels}, pixel_format::yuy2); });
@@ -258,7 +260,7 @@ TEST_METHOD(CopyFrameSizeMismatch) {
 }
 
 TEST_METHOD(CopyFrameTooSmallBuffer) {
-	const std::vector<unsigned char> pixels{make_yuy2(4, 4)};
+	const std::vector<std::byte> pixels{make_yuy2(4, 4)};
 	const wil::com_ptr<fake_2d_buffer> buffer{make_fake_buffer(16, 8)};
 	Assert::ExpectException<std::out_of_range>(
 		[&] { copy_frame(frame_size{4, 4}, *buffer, byte_span{pixels}, pixel_format::nv12); });
@@ -267,26 +269,26 @@ TEST_METHOD(CopyFrameTooSmallBuffer) {
 }
 
 TEST_METHOD(CopyFrameStrideTooSmall) {
-	const std::vector<unsigned char> pixels{make_yuy2(4, 3)};
+	const std::vector<std::byte> pixels{make_yuy2(4, 3)};
 	const wil::com_ptr<fake_2d_buffer> buffer{make_fake_buffer(64, 4)};
 	Assert::ExpectException<std::invalid_argument>(
 		[&] { copy_frame(frame_size{4, 3}, *buffer, byte_span{pixels}, pixel_format::yuy2); });
 }
 
 TEST_METHOD(DeinterleaveRejectsBadArguments) {
-	std::array<unsigned char, 16> src{};
-	std::array<unsigned char, 8> dest{};
+	std::array<std::byte, 16> src{};
+	std::array<std::byte, 8> dest{};
 	Assert::ExpectException<std::invalid_argument>([&] {
-		deinterleave_row(gsl::make_strict_not_null<const unsigned char *__restrict>(src.data()),
-						 gsl::make_strict_not_null<unsigned char *__restrict>(dest.data()), 0, 0);
+		deinterleave_row(gsl::make_strict_not_null<const std::byte *__restrict>(src.data()),
+						 gsl::make_strict_not_null<std::byte *__restrict>(dest.data()), 0, 0);
 	});
 	Assert::ExpectException<std::invalid_argument>([&] {
-		deinterleave_row(gsl::make_strict_not_null<const unsigned char *__restrict>(src.data()),
-						 gsl::make_strict_not_null<unsigned char *__restrict>(dest.data()), 4, 2);
+		deinterleave_row(gsl::make_strict_not_null<const std::byte *__restrict>(src.data()),
+						 gsl::make_strict_not_null<std::byte *__restrict>(dest.data()), 4, 2);
 	});
 	Assert::ExpectException<std::invalid_argument>([&] {
-		deinterleave_row(gsl::make_strict_not_null<const unsigned char *__restrict>(src.data()),
-						 gsl::make_strict_not_null<unsigned char *__restrict>(src.data() + 1), 4, 0);
+		deinterleave_row(gsl::make_strict_not_null<const std::byte *__restrict>(src.data()),
+						 gsl::make_strict_not_null<std::byte *__restrict>(src.data() + 1), 4, 0);
 	});
 }
 
